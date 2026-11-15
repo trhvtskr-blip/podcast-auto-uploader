@@ -1,42 +1,35 @@
-import os
-import yt_dlp
+name: Run Podcast Downloader
 
-# רשימת הערוצים המעודכנת והמדויקת
-CHANNELS = [
-    "https://www.youtube.com/@GadiTaubOfficial",  # הערוץ הרשמי של גדי טאוב
-    "https://www.youtube.com/@AlHaMashmaut",       # תמיר דורטל - על המשמעות
-    "https://www.youtube.com/@NVP_Israel",         # צמד רעים / NVP
-]
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
 
-OUTPUT_DIR = "podcasts"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
-def download_podcasts():
-    if not os.path.exists(OUTPUT_DIR):
-        os.makedirs(OUTPUT_DIR)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    ydl_opts = {
-        'format': 'bestaudio/best',
-        'postprocessors': [{
-            'key': 'FFmpegExtractAudio',
-            'preferredcodec': 'mp3',
-            'preferredquality': '128',
-        }],
-        'outtmpl': os.path.join(OUTPUT_DIR, '%(uploader)s - %(title)s.%(ext)s'),
-        'download_archive': os.path.join(OUTPUT_DIR, 'downloaded.txt'),
-        'playlistend': 2,
-        'ignoreerrors': True,
-        # הגדרות עקיפה לזיהוי בוטים של יוטיוב
-        'extractor_args': {'youtube': {'player_client': ['android', 'web']}},
-    }
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
 
-    for channel in CHANNELS:
-        print(f"Downloading from: {channel}")
-        try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([channel])
-        except Exception as e:
-            print(f"Error downloading {channel}: {e}")
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install yt-dlp
 
-if __name__ == "__main__":
-    print("Starting podcast download process...")
-    download_podcasts()
+      - name: Run main script
+        run: python main.py
+
+      - name: Commit and push podcasts
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Auto-download new podcasts"
+          file_pattern: "podcasts/*"
