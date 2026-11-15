@@ -8,6 +8,8 @@ on:
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # מאפשר לבוט לשמור קבצים חזרה לתוך הגיטהאב
     steps:
       - name: Checkout code
         uses: actions/checkout@v3
@@ -24,9 +26,8 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          pip install feedparser yt-dlp google-api-python-client google-auth requests
+          pip install feedparser yt-dlp
 
-      - name: Run script
-        run: python main.py
- 
- 
+      - name: Run download script
+        run: |
+          python main.py
