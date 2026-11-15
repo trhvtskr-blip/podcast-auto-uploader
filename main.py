@@ -1,54 +1,42 @@
 import os
 import yt_dlp
 
-print("Starting podcast download process...")
-
-# יצירת תיקיית הפודקאסטים
-os.makedirs("podcasts", exist_ok=True)
-
-# רשימת המקורות להורדה
-sources = [
-    {
-        'name': 'Gadi Taub',
-        'url': 'https://www.youtube.com/@GadiTaub',
-        'playlistend': 1 # מגביל לפרק האחרון לבדיקה
-    },
-    {
-        'name': 'Tamir Dortel - Al HaMashmaut',
-        'url': 'https://www.youtube.com/@AlHaMashmaut',
-        'playlistend': 1
-    },
-    {
-        'name': 'Tzemed Reim (NVP)',
-        'url': 'https://www.youtube.com/@NVP_IL', # כתובת ערוץ NVP לדוגמה
-        'matchtitle': 'צמד רעים', # מסנן רק סרטונים ששמם מכיל "צמד רעים"
-        'playlistend': 1
-    }
+# רשימת הערוצים המעודכנת והמדויקת
+CHANNELS = [
+    "https://www.youtube.com/@GadiTaubOfficial",  # הערוץ הרשמי של גדי טאוב
+    "https://www.youtube.com/@AlHaMashmaut",       # תמיר דורטל - על המשמעות
+    "https://www.youtube.com/@NVP_Israel",         # צמד רעים / NVP
 ]
 
-for source in sources:
-    print(f"Downloading from: {source['name']}")
-    
+OUTPUT_DIR = "podcasts"
+
+def download_podcasts():
+    if not os.path.exists(OUTPUT_DIR):
+        os.makedirs(OUTPUT_DIR)
+
     ydl_opts = {
         'format': 'bestaudio/best',
-        'outtmpl': 'podcasts/%(title)s.%(ext)s',
         'postprocessors': [{
             'key': 'FFmpegExtractAudio',
             'preferredcodec': 'mp3',
-            'preferredquality': '192',
+            'preferredquality': '128',
         }],
-        'playlistend': source.get('playlistend', 1),
+        'outtmpl': os.path.join(OUTPUT_DIR, '%(uploader)s - %(title)s.%(ext)s'),
+        'download_archive': os.path.join(OUTPUT_DIR, 'downloaded.txt'),
+        'playlistend': 2,
+        'ignoreerrors': True,
+        # הגדרות עקיפה לזיהוי בוטים של יוטיוב
+        'extractor_args': {'youtube': {'player_client': ['android', 'web']}},
     }
-    
-    # הוספת סינון כותרת אם הוגדר (עבור צמד רעים)
-    if 'matchtitle' in source:
-        ydl_opts['matchtitle'] = source['matchtitle']
 
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([source['url']])
-        print(f"Finished {source['name']} successfully!")
-    except Exception as e:
-        print(f"Error downloading {source['name']}: {e}")
+    for channel in CHANNELS:
+        print(f"Downloading from: {channel}")
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([channel])
+        except Exception as e:
+            print(f"Error downloading {channel}: {e}")
 
-print("All downloads process finished!")
+if __name__ == "__main__":
+    print("Starting podcast download process...")
+    download_podcasts()
