@@ -3,16 +3,16 @@ import re
 import feedparser
 import requests
 
-# קישורי RSS של הפודקאסטים (ניתן להחליף או להוסיף כל פיד RSS)
+# כתובות ה-RSS המדויקות והאמיתיות של הפודקאסטים
 RSS_FEEDS = {
-    "Gadi_Taub": "https://anchor.fm/s/13e72668/podcast/rss",          # גדי טאוב - שומר סף
-    "Al_HaMashmaut": "https://anchor.fm/s/12224938/podcast/rss",      # תמיר דורטל - על המשמעות
-    "Tzemed_Reim": "https://anchor.fm/s/e68049e4/podcast/rss",        # צמד רעים (NVP)
+    "Gadi_Taub": "https://www.podchaser.com/podcasts/1078772/rss",       # גדי טאוב - שומר סף
+    "Al_HaMashmaut": "https://anchor.fm/s/3b3c32fc/podcast/rss",      # תמיר דורטל - על המשמעות
+    "Tzemed_Reim": "https://anchor.fm/s/5f6b1500/podcast/rss",        # צמד רעים / NVP
 }
 
 OUTPUT_DIR = "podcasts"
 ARCHIVE_FILE = os.path.join(OUTPUT_DIR, "downloaded.txt")
-MAX_EPISODES = 2  # מספר הפרקים האחרונים להורדה מכל פודקאסט
+MAX_EPISODES = 2  # שני הפרקים האחרונים מכל פודקאסט
 
 def sanitize_filename(name):
     return re.sub(r'[\\/*?:"<>|]', "", name).strip()
@@ -47,7 +47,6 @@ def download_podcasts():
                 print(f"Already downloaded: {entry.title}")
                 continue
 
-            # איתור קובץ האודיו מתוך הפיד
             audio_url = None
             for link in entry.get("links", []):
                 if "audio" in link.get("type", "") or link.get("href", "").endswith(".mp3"):
