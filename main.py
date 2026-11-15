@@ -3,11 +3,11 @@ import re
 import feedparser
 import requests
 
-# כתובות ה-RSS המדויקות והאמיתיות של הפודקאסטים
+# כתובות ה-RSS (כולל הקישור של גדי טאוב מ-Pocket Casts)
 RSS_FEEDS = {
-    "Gadi_Taub": "https://www.podchaser.com/podcasts/1078772/rss",       # גדי טאוב - שומר סף
-    "Al_HaMashmaut": "https://anchor.fm/s/3b3c32fc/podcast/rss",      # תמיר דורטל - על המשמעות
-    "Tzemed_Reim": "https://anchor.fm/s/5f6b1500/podcast/rss",        # צמד רעים / NVP
+    "Gadi_Taub": "https://pca.st/podcast/ed4e7b60-7858-0138-edeb-0acc26574db2", # גדי טאוב - שומר סף
+    # "Al_HaMashmaut": "הדבק כאן קישור אם יש לך",
+    # "Tzemed_Reim": "הדבק כאן קישור אם יש לך",
 }
 
 OUTPUT_DIR = "podcasts"
@@ -34,11 +34,11 @@ def download_podcasts():
     downloaded = load_downloaded()
 
     for podcast_name, feed_url in RSS_FEEDS.items():
-        print(f"Checking feed: {podcast_name} ({feed_url})")
+        print(f"Checking feed: {podcast_name}")
         feed = feedparser.parse(feed_url)
 
         if not feed.entries:
-            print(f"Warning: No episodes found for {podcast_name}. Check RSS URL.")
+            print(f"Warning: No episodes found for {podcast_name}.")
             continue
 
         for entry in feed.entries[:MAX_EPISODES]:
