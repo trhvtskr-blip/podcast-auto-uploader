@@ -1,11 +1,11 @@
 import os
 import yt_dlp
 
-# רשימת הערוצים המעודכנת והמדויקת
+# שימוש בקישורי הערוצים המדויקים ובפורמט נתמך
 CHANNELS = [
-    "https://www.youtube.com/@GadiTaubOfficial",  # הערוץ הרשמי של גדי טאוב
-    "https://www.youtube.com/@AlHaMashmaut",       # תמיר דורטל - על המשמעות
-    "https://www.youtube.com/@NVP_Israel",         # צמד רעים / NVP
+    "https://www.youtube.com/@GadiTaub",      # הערוץ של גדי טאוב
+    "https://www.youtube.com/@AlHaMashmaut",   # תמיר דורטל - על המשמעות
+    "https://www.youtube.com/@NVP_IL",         # צמד רעים / NVP
 ]
 
 OUTPUT_DIR = "podcasts"
@@ -25,8 +25,8 @@ def download_podcasts():
         'download_archive': os.path.join(OUTPUT_DIR, 'downloaded.txt'),
         'playlistend': 2,
         'ignoreerrors': True,
-        # הגדרות עקיפה לזיהוי בוטים של יוטיוב
-        'extractor_args': {'youtube': {'player_client': ['android', 'web']}},
+        # התאמת הגדרות הנגן לעקיפת זיהוי בוטים
+        'extractor_args': {'youtube': {'player_client': ['mweb', 'web']}},
     }
 
     for channel in CHANNELS:
