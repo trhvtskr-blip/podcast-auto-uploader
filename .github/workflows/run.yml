@@ -1,3 +1,8 @@
+      - name: Commit and push podcasts
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Auto-download new podcasts"
+          file_pattern: "podcasts/*"
 name: Podcast Auto Downloader
 
 on:
