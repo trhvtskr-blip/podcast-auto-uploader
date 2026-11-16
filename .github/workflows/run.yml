@@ -1,33 +1,43 @@
-name: Run Podcast Downloader
-
+name: Download Podcasts
 on:
-  workflow_dispatch:
   schedule:
-    - cron: '0 4 * * *'
+    - cron: '0 6 * * *'
+    - cron: '0 18 * * *'
+  workflow_dispatch:
 
 jobs:
-  build:
+  download:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Install dependencies
-        run: pip install feedparser requests
-
-      - name: Run main script
-        run: python main.py
-
-      - name: Commit and push podcasts
-        uses: stefanzweifel/git-auto-commit-action@v5
+      - run: pip install yt-dlp google-api-python-client google-auth
+      - run: |
+          mkdir -p out
+          yt-dlp -x --audio-format mp3 --playlist-end 2 --match-filter "duration > 60" --postprocessor-args "-t 300" -o "out/%(title)s.%(ext)s" --extractor-args "youtube:player_client=android" --impersonate chrome "https://youtube.com/@shomersaf"
+          yt-dlp -x --audio-format mp3 --playlist-end 2 --match-filter "duration > 60" --postprocessor-args "-t 300" -o "out/%(title)s.%(ext)s" --extractor-args "youtube:player_client=android" --impersonate chrome "https://youtube.com/@alhamashmaut"
+          yt-dlp -x --audio-format mp3 --playlist-end 2 --match-filter "duration > 60" --postprocessor-args "-t 300" -o "out/%(title)s.%(ext)s" --extractor-args "youtube:player_client=android" --impersonate chrome "https://youtube.com/playlist?list=PLQm6SxvS_RJg"
+      - name: Upload to Drive
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 -c "
+          import os, json
+          from google.oauth2 import service_account
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload
+          creds = service_account.Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']), scopes=['https://www.googleapis.com/auth/drive'])
+          service = build('drive', 'v3', credentials=creds)
+          folder_id = '1QKDU3sa7GJtgKmKLxT0cUgl243EQTeEW'
+          for f in os.listdir('out'):
+              path = os.path.join('out', f)
+              media = MediaFileUpload(path, resumable=True)
+              service.files().create(body={'name': f, 'parents': [folder_id]}, media_body=media).execute()
+              print('Uploaded', f)
+          "
+      - uses: actions/upload-artifact@v4
         with:
-          commit_message: "Auto-download new podcasts"
-          file_pattern: "podcasts/*"
+          name: podcasts
+          path: out/
