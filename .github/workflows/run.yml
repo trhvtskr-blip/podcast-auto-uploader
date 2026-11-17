@@ -3,11 +3,11 @@ name: Podcast Auto Uploader
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 4 * * *'  # רץ אוטומטית כל יום בשעה 04:00 בבוקר (או לפי בחירתך)
+    - cron: '0 4 * * *'
 
 jobs:
   download:
-  - runs-on: ubuntu-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
