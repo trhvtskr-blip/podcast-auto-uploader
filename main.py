@@ -2,10 +2,9 @@ import os
 import re
 import subprocess
 import requests
+import smtplib
+from email.message import EmailMessage
 import xml.etree.ElementTree as ET
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
 
 RSS_FEEDS = {
     "Gadi_Taub": "https://feeds.captivate.fm/shomersaf/",
@@ -15,7 +14,6 @@ RSS_FEEDS = {
 
 OUTPUT_DIR = "podcasts"
 ARCHIVE_FILE = os.path.join(OUTPUT_DIR, "downloaded.txt")
-MAIN_FOLDER_ID = "1QKDU3sa7GJtgKmKLxT0cUgl243EQTeEW"
 
 def sanitize_filename(name):
     return re.sub(r'[\\/*?:"<>|]', "", name).strip()
@@ -31,37 +29,37 @@ def save_downloaded(episode_id):
     with open(ARCHIVE_FILE, "a", encoding="utf-8") as f:
         f.write(episode_id + "\n")
 
-def get_drive_service():
-    client_id = os.environ.get("GDRIVE_CLIENT_ID")
-    client_secret = os.environ.get("GDRIVE_CLIENT_SECRET")
-    refresh_token = os.environ.get("GDRIVE_REFRESH_TOKEN")
+def send_episode_by_email(podcast_name, episode_title, chunk_files):
+    email_user = os.environ.get("EMAIL_USER")
+    email_pass = os.environ.get("EMAIL_PASS")
 
-    creds = Credentials(
-        None,
-        refresh_token=refresh_token,
-        client_id=client_id,
-        client_secret=client_secret,
-        token_uri="https://oauth2.googleapis.com/token",
-    )
-    return build('drive', 'v3', credentials=creds)
+    if not email_user or not email_pass:
+        print("Error: EMAIL_USER or EMAIL_PASS environment variables are missing!")
+        return
 
-def create_drive_folder(service, folder_name, parent_id):
-    file_metadata = {
-        'name': folder_name,
-        'mimeType': 'application/vnd.google-apps.folder',
-        'parents': [parent_id]
-    }
-    folder = service.files().create(body=file_metadata, fields='id').execute()
-    return folder.get('id')
+    msg = EmailMessage()
+    msg["Subject"] = f"פודקאסט חדש: {podcast_name} - {episode_title}"
+    msg["From"] = email_user
+    msg["To"] = email_user
+    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name} חולק לרצועות ומצורף להודעה זו.")
 
-def upload_file_to_drive(service, file_path, filename, parent_folder_id):
-    file_metadata = {
-        'name': filename,
-        'parents': [parent_folder_id]
-    }
-    media = MediaFileUpload(file_path, resumable=True)
-    file = service.files().create(body=file_metadata, media_body=media, fields='id').execute()
-    print(f"Uploaded chunk: {filename}")
+    for chunk_path, chunk_name in chunk_files:
+        with open(chunk_path, "rb") as f:
+            file_data = f.read()
+        msg.add_attachment(
+            file_data,
+            maintype="audio",
+            subtype="mpeg",
+            filename=chunk_name
+        )
+
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+            smtp.login(email_user, email_pass)
+            smtp.send_message(msg)
+        print(f"Successfully sent {episode_title} chunks to email!")
+    except Exception as e:
+        print(f"Failed to send email: {e}")
 
 def get_audio_duration(file_path):
     cmd = [
@@ -74,7 +72,7 @@ def get_audio_duration(file_path):
     except ValueError:
         return 0.0
 
-def split_audio(file_path, output_folder):
+def split_audio(file_path, output_folder, podcast_name, episode_title):
     duration = get_audio_duration(file_path)
     if duration <= 0:
         return []
@@ -90,7 +88,9 @@ def split_audio(file_path, output_folder):
     os.makedirs(output_folder, exist_ok=True)
 
     while start < duration:
-        output_filename = f"part_{part_num:03d}.mp3"
+        safe_podcast = sanitize_filename(podcast_name)
+        safe_episode = sanitize_filename(episode_title)
+        output_filename = f"{safe_podcast} - {safe_episode} - part_{part_num:03d}.mp3"
         output_path = os.path.join(output_folder, output_filename)
         
         cmd = [
@@ -112,7 +112,6 @@ def process_podcasts():
         os.makedirs(OUTPUT_DIR)
 
     downloaded = load_downloaded()
-    service = get_drive_service()
 
     for podcast_name, feed_url in RSS_FEEDS.items():
         print(f"--- Fetching RSS for: {podcast_name} ---")
@@ -163,16 +162,13 @@ def process_podcasts():
 
             chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
             print(f"Splitting audio into chunks...")
-            chunks = split_audio(local_filepath, chunks_folder)
+            chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
 
             if chunks:
-                print(f"Uploading to Google Drive...")
-                folder_id = create_drive_folder(service, original_filename, MAIN_FOLDER_ID)
-                for chunk_path, chunk_name in chunks:
-                    upload_file_to_drive(service, chunk_path, chunk_name, folder_id)
-
+                print(f"Sending email with chunks...")
+                send_episode_by_email(podcast_name, episode_title, chunks)
                 save_downloaded(episode_id)
-                print(f"Successfully processed and uploaded: {episode_title}")
+                print(f"Successfully processed and sent: {episode_title}")
 
             if os.path.exists(local_filepath):
                 os.remove(local_filepath)
