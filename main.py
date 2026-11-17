@@ -29,37 +29,39 @@ def save_downloaded(episode_id):
     with open(ARCHIVE_FILE, "a", encoding="utf-8") as f:
         f.write(episode_id + "\n")
 
-def send_episode_by_email(podcast_name, episode_title, chunk_files):
+def send_single_chunk_by_email(podcast_name, episode_title, chunk_path, chunk_name, part_num, total_parts):
     email_user = os.environ.get("EMAIL_USER")
     email_pass = os.environ.get("EMAIL_PASS")
 
     if not email_user or not email_pass:
         print("Error: EMAIL_USER or EMAIL_PASS environment variables are missing!")
-        return
+        return False
 
     msg = EmailMessage()
-    msg["Subject"] = f"פודקאסט חדש: {podcast_name} - {episode_title}"
+    msg["Subject"] = f"[{podcast_name}] {episode_title} - חלק {part_num} מתוך {total_parts}"
     msg["From"] = email_user
     msg["To"] = email_user
-    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name} חולק לרצועות ומצורף להודעה זו.")
+    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name}\nרצועה מספר {part_num} מתוך {total_parts} מצורפת להודעה זו.")
 
-    for chunk_path, chunk_name in chunk_files:
-        with open(chunk_path, "rb") as f:
-            file_data = f.read()
-        msg.add_attachment(
-            file_data,
-            maintype="audio",
-            subtype="mpeg",
-            filename=chunk_name
-        )
+    with open(chunk_path, "rb") as f:
+        file_data = f.read()
+    
+    msg.add_attachment(
+        file_data,
+        maintype="audio",
+        subtype="mpeg",
+        filename=chunk_name
+    )
 
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
             smtp.login(email_user, email_pass)
             smtp.send_message(msg)
-        print(f"Successfully sent {episode_title} chunks to email!")
+        print(f"Successfully sent chunk {part_num}/{total_parts} for {episode_title}")
+        return True
     except Exception as e:
-        print(f"Failed to send email: {e}")
+        print(f"Failed to send email for chunk {part_num}: {e}")
+        return False
 
 def get_audio_duration(file_path):
     cmd = [
@@ -87,6 +89,10 @@ def split_audio(file_path, output_folder, podcast_name, episode_title):
 
     os.makedirs(output_folder, exist_ok=True)
 
+    # נחשב מראש כמה חלקים יהיו כדי לדעת לכתוב בכותרת
+    estimated_duration = duration
+    total_parts_est = int((estimated_duration // step) + 1)
+
     while start < duration:
         safe_podcast = sanitize_filename(podcast_name)
         safe_episode = sanitize_filename(episode_title)
@@ -107,79 +113,4 @@ def split_audio(file_path, output_folder, podcast_name, episode_title):
 
     return chunk_files
 
-def process_podcasts():
-    if not os.path.exists(OUTPUT_DIR):
-        os.makedirs(OUTPUT_DIR)
-
-    downloaded = load_downloaded()
-
-    for podcast_name, feed_url in RSS_FEEDS.items():
-        print(f"--- Fetching RSS for: {podcast_name} ---")
-        try:
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-            response = requests.get(feed_url, headers=headers, timeout=30)
-            response.raise_for_status()
-            
-            root = ET.fromstring(response.content)
-            channel = root.find('channel')
-            if channel is None:
-                continue
-
-            item = channel.find('item')
-            if item is None:
-                continue
-
-            title_elem = item.find('title')
-            episode_title = title_elem.text if title_elem is not None else "Latest Episode"
-            
-            guid_elem = item.find('guid')
-            episode_id = guid_elem.text if guid_elem is not None else episode_title
-
-            enclosure = item.find('enclosure')
-            if enclosure is None or 'url' not in enclosure.attrib:
-                print(f"No audio enclosure found for {podcast_name}")
-                continue
-
-            audio_url = enclosure.attrib['url']
-
-            if episode_id in downloaded:
-                print(f"Already downloaded: {episode_title}")
-                continue
-
-            print(f"Found episode: {episode_title}")
-            print(f"Audio URL: {audio_url}")
-
-            safe_title = sanitize_filename(episode_title)
-            original_filename = f"{podcast_name} - {safe_title}.mp3"
-            local_filepath = os.path.join(OUTPUT_DIR, original_filename)
-
-            print(f"Downloading audio...")
-            res = requests.get(audio_url, headers=headers, stream=True, timeout=120)
-            res.raise_for_status()
-            with open(local_filepath, "wb") as f:
-                for chunk in res.iter_content(chunk_size=8192):
-                    f.write(chunk)
-
-            chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
-            print(f"Splitting audio into chunks...")
-            chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
-
-            if chunks:
-                print(f"Sending email with chunks...")
-                send_episode_by_email(podcast_name, episode_title, chunks)
-                save_downloaded(episode_id)
-                print(f"Successfully processed and sent: {episode_title}")
-
-            if os.path.exists(local_filepath):
-                os.remove(local_filepath)
-            for cp, _ in chunks:
-                if os.path.exists(cp):
-                    os.remove(cp)
-            if os.path.exists(chunks_folder):
-                os.rmdir(chunks_folder)
-
-        except Exception as e:
-            print(f"Error processing {podcast_name}: {e}")
-
-if __name__ == "__main__":
-    process_podcasts()
+def process_
