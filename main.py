@@ -117,7 +117,7 @@ def process_podcasts():
     for podcast_name, feed_url in RSS_FEEDS.items():
         print(f"--- Fetching RSS for: {podcast_name} ---")
         try:
-            headers = {"User-Agent": "Mozilla/5.0"}
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
             response = requests.get(feed_url, headers=headers, timeout=30)
             response.raise_for_status()
             
@@ -155,7 +155,7 @@ def process_podcasts():
             local_filepath = os.path.join(OUTPUT_DIR, original_filename)
 
             print(f"Downloading audio...")
-            res = requests.get(audio_url, stream=True, timeout=120)
+            res = requests.get(audio_url, headers=headers, stream=True, timeout=120)
             res.raise_for_status()
             with open(local_filepath, "wb") as f:
                 for chunk in res.iter_content(chunk_size=8192):
