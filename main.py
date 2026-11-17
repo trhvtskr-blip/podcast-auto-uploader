@@ -7,7 +7,6 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# הקישורים הישירים שלך לאפל פודקאסטים
 PODCAST_URLS = {
     "Gadi_Taub": "https://podcasts.apple.com/il/podcast/%D7%92%D7%93%D7%99-%D7%98%D7%90%D7%95%D7%91-%D7%A9%D7%95%D7%9E%D7%A8-%D7%A1%D7%A3/id1826859303?l=he",
     "Al_HaMashmaut": "https://podcasts.apple.com/il/podcast/%D7%A2%D7%9C-%D7%94%D7%9E%D7%A9%D7%9E%D7%A2%D7%95%D7%AA-%D7%A2%D7%A8%D7%95%D7%A5-%D7%A4%D7%9C%D7%99%D7%A1%D7%95%D7%A4%D7%99-%D7%A4%D7%95%D7%9C%D7%99%D7%98%D7%99-%D7%91%D7%94%D7%A0%D7%97%D7%99%D7%99%D7%AA-%D7%AA%D7%9E%D7%99%D7%A8-%D7%93%D7%95%D7%A8%D7%98%D7%9C/id1733670137?l=he",
@@ -80,8 +79,8 @@ def split_audio(file_path, output_folder):
     if duration <= 0:
         return []
 
-    chunk_duration = 300  # 5 דקות
-    overlap = 1           # שנייה אחת חפיפה
+    chunk_duration = 300  
+    overlap = 1           
     step = chunk_duration - overlap  
     
     start = 0
@@ -98,82 +97,3 @@ def split_audio(file_path, output_folder):
             "ffmpeg", "-y", "-ss", str(start), "-i", file_path,
             "-t", str(chunk_duration), "-acodec", "libmp3lame", "-b:a", "128k", output_path
         ]
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        
-        if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
-            chunk_files.append((output_path, output_filename))
-        
-        start += step
-        part_num += 1
-
-    return chunk_files
-
-def process_podcasts():
-    if not os.path.exists(OUTPUT_DIR):
-        os.makedirs(OUTPUT_DIR)
-
-    downloaded = load_downloaded()
-    service = get_drive_service()
-
-    for podcast_name, apple_url in PODCAST_URLS.items():
-        print(f"--- Scraping Apple Podcast: {podcast_name} ---")
-        try:
-            headers = {"User-Agent": "Mozilla/5.0"}
-            page = requests.get(apple_url, headers=headers, timeout=30)
-            soup = BeautifulSoup(page.text, 'html.parser')
-
-            # מחפש את הפרק הראשון בעמוד של אפל פודקאסטים
-            audio_url = None
-            episode_title = f"{podcast_name} Latest Episode"
-
-            # חיפוש תגית שמע או קישור להורדה/נגן בעמוד
-            audio_tag = soup.find('audio')
-            if audio_tag and audio_tag.get('src'):
-                audio_url = audio_tag.get('src')
-            
-            if not audio_url:
-                # חיפוש בתוך נתוני ה-JSON או הקישורים בעמוד
-                for a in soup.find_all('a', href=True):
-                    if ".mp3" in a['href'] or ".m4a" in a['href']:
-                        audio_url = a['href']
-                        break
-
-            # אם לא נמצא ישירות בעמוד, נשתמש בנתוני מטא
-            if not audio_url:
-                meta_audio = soup.find('meta', property="og:audio")
-                if meta_audio:
-                    audio_url = meta_audio.get('content')
-
-            title_tag = soup.find('h1')
-            if title_tag:
-                episode_title = title_tag.get_text(strip=True)
-
-            if not audio_url:
-                print(f"Could not extract direct audio link for {podcast_name}")
-                continue
-
-            episode_id = audio_url
-            if episode_id in downloaded:
-                print(f"Already downloaded: {episode_title}")
-                continue
-
-            print(f"Found episode: {episode_title}")
-            safe_title = sanitize_filename(episode_title)
-            original_filename = f"{podcast_name} - {safe_title}.mp3"
-            local_filepath = os.path.join(OUTPUT_DIR, original_filename)
-
-            print(f"Downloading audio...")
-            res = requests.get(audio_url, stream=True, timeout=120)
-            res.raise_for_status()
-            with open(local_filepath, "wb") as f:
-                for chunk in res.iter_content(chunk_size=8192):
-                    f.write(chunk)
-
-            chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
-            print(f"Splitting audio into chunks...")
-            chunks = split_audio(local_filepath, chunks_folder)
-
-            if chunks:
-                print(f"Uploading to Google Drive...")
-                folder_id = create_drive_folder(service, original_filename, MAIN_FOLDER_ID)
-                for chunk_path, chunk_name in chunks:
