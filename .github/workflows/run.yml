@@ -28,7 +28,6 @@ jobs:
           from googleapiclient.discovery import build
           from googleapiclient.http import MediaFileUpload
 
-          # --- התחברות לדרייב דרך OAuth 2.0 ---
           creds = Credentials(
               token=None,
               refresh_token=os.environ['GDRIVE_REFRESH_TOKEN'],
@@ -76,4 +75,46 @@ jobs:
               )
               return float(out.stdout.strip())
 
-          os.makedirs('out', exist_ok=
+          os.makedirs('out', exist_ok=True)
+          ids = {
+            '6797520448': 'tzmd-raim',
+            '1733670137': 'al-hamashmaut',
+            '1513036842': 'gadi-taub',
+          }
+
+          for pid, name in ids.items():
+              try:
+                  print(f"\n--- Checking podcast: {name} ---")
+                  r = requests.get(f'https://itunes.apple.com/lookup?id={pid}&country=IL&entity=podcast', timeout=30).json()
+                  if not r.get('results'):
+                      print(f"Podcast ID {pid} not found on iTunes.")
+                      continue
+                  
+                  feed_url = r['results'][0]['feedUrl']
+                  feed = feedparser.parse(feed_url)
+                  subfolder_id = get_or_create_subfolder(name)
+                  existing_in_sub = list_files_in_folder(subfolder_id)
+                  print(f'Already in Drive ({name}): {len(existing_in_sub)} files')
+
+                  for entry in feed.entries[:3]:
+                      audio_url = None
+                      if 'enclosures' in entry and entry.enclosures:
+                          audio_url = entry.enclosures[0].href
+                      elif 'links' in entry:
+                        for link in entry.links:
+                            if 'audio' in link.get('type', ''):
+                                audio_url = link.get('href')
+                                break
+                      
+                      if not audio_url:
+                          continue
+
+                      clean_title = ''.join(c for c in entry.title if c not in '/\\:*?"<>|')[:100]
+                      base_name = f'{name} - {clean_title}'
+                      
+                      if any(n.startswith(base_name) for n in existing_in_sub):
+                          print(f'SKIP already done: {base_name}')
+                          continue
+                      
+                      print(f'NEW episode: {base_name}')
+                      tmp = os.path.join('out', f'{base
