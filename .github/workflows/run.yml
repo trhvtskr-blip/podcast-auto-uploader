@@ -22,99 +22,71 @@ jobs:
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
         run: |
-          python3 << 'PYEOF'
-          import requests, feedparser, os, subprocess, urllib.request
+          python3 -c '
+          import os, requests, feedparser, subprocess, urllib.request
           from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
           from googleapiclient.http import MediaFileUpload
 
-          creds = Credentials(
-              token=None,
-              refresh_token=os.environ['GDRIVE_REFRESH_TOKEN'],
-              client_id=os.environ['GDRIVE_CLIENT_ID'],
-              client_secret=os.environ['GDRIVE_CLIENT_SECRET'],
-              token_uri='https://oauth2.googleapis.com/token',
-              scopes=['https://www.googleapis.com/auth/drive']
-          )
-          service = build('drive', 'v3', credentials=creds)
-          parent_folder_id = '1QKDU3sa7GJtgKmKLxT0cUgl243EQTeEW'
+          creds = Credentials(None, refresh_token=os.environ["GDRIVE_REFRESH_TOKEN"], client_id=os.environ["GDRIVE_CLIENT_ID"], client_secret=os.environ["GDRIVE_CLIENT_SECRET"], token_uri="https://oauth2.googleapis.com/token", scopes=["https://www.googleapis.com/auth/drive"])
+          service = build("drive", "v3", credentials=creds)
+          pid_folder = "1QKDU3sa7GJtgKmKLxT0cUgl243EQTeEW"
 
-          def get_or_create_subfolder(podcast_name):
-              q = f"'{parent_folder_id}' in parents and name='{podcast_name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
-              res = service.files().list(q=q, fields='files(id)').execute()
-              if res.get('files'):
-                  return res['files'][0]['id']
-              created = service.files().create(body={
-                  'name': podcast_name, 
-                  'mimeType': 'application/vnd.google-apps.folder', 
-                  'parents': [parent_folder_id]
-              }, fields='id').execute()
-              return created['id']
+          def get_folder(name):
+              res = service.files().list(q=f"'\''{pid_folder}'\'' in parents and name='\''{name}'\'' and mimeType='\''application/vnd.google-apps.folder'\'' and trashed=false", fields="files(id)").execute()
+              if res.get("files"): return res["files"][0]["id"]
+              return service.files().create(body={"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [pid_folder]}, fields="id").execute()["id"]
 
-          def list_files_in_folder(folder_id):
-              names = set()
-              page_token = None
+          def get_files(fid):
+              names, token = set(), None
               while True:
-                  res = service.files().list(
-                      q=f"'{folder_id}' in parents and trashed=false",
-                      fields='nextPageToken, files(name)',
-                      pageSize=1000,
-                      pageToken=page_token
-                  ).execute()
-                  for f in res.get('files', []):
-                      names.add(f['name'])
-                  page_token = res.get('nextPageToken')
-                  if not page_token:
-                      break
+                  res = service.files().list(q=f"'\''{fid}'\'' in parents and trashed=false", fields="nextPageToken, files(name)", pageSize=1000, pageToken=token).execute()
+                  names.update(f["name"] for f in res.get("files", []))
+                  token = res.get("nextPageToken")
+                  if not token: break
               return names
 
-          def get_duration(path):
-              out = subprocess.run(
-                  ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', path],
-                  capture_output=True, text=True
-              )
-              return float(out.stdout.strip())
-
-          os.makedirs('out', exist_ok=True)
-          ids = {
-            '6797520448': 'tzmd-raim',
-            '1733670137': 'al-hamashmaut',
-            '1513036842': 'gadi-taub',
-          }
-
-          for pid, name in ids.items():
+          os.makedirs("out", exist_ok=True)
+          for pid, name in {"6797520448": "tzmd-raim", "1733670137": "al-hamashmaut", "1513036842": "gadi-taub"}.items():
               try:
-                  print(f"\n--- Checking podcast: {name} ---")
-                  r = requests.get(f'https://itunes.apple.com/lookup?id={pid}&country=IL&entity=podcast', timeout=30).json()
-                  if not r.get('results'):
-                      print(f"Podcast ID {pid} not found on iTunes.")
-                      continue
-                  
-                  feed_url = r['results'][0]['feedUrl']
-                  feed = feedparser.parse(feed_url)
-                  subfolder_id = get_or_create_subfolder(name)
-                  existing_in_sub = list_files_in_folder(subfolder_id)
-                  print(f'Already in Drive ({name}): {len(existing_in_sub)} files')
+                  print(f"\n--- {name} ---")
+                  r = requests.get(f"https://itunes.apple.com/lookup?id={pid}&country=IL&entity=podcast", timeout=30).json()
+                  if not r.get("results"): continue
+                  feed = feedparser.parse(r["results"][0]["feedUrl"])
+                  fid = get_folder(name)
+                  existing = get_files(fid)
 
                   for entry in feed.entries[:3]:
-                      audio_url = None
-                      if 'enclosures' in entry and entry.enclosures:
-                          audio_url = entry.enclosures[0].href
-                      elif 'links' in entry:
-                        for link in entry.links:
-                            if 'audio' in link.get('type', ''):
-                                audio_url = link.get('href')
-                                break
-                      
-                      if not audio_url:
+                      url = entry.enclosures[0].href if "enclosures" in entry and entry.enclosures else None
+                      if not url: continue
+                      title = "".join(c for c in entry.title if c not in "/\\:*?\"<>|")[:80]
+                      base = f"{name} - {title}"
+                      if any(n.startswith(base) for n in existing): 
+                          print(f"Skipping {base}")
                           continue
+                      
+                      print(f"Downloading {base}")
+                      tmp = f"out/{base}.mp3"
+                      urllib.request.urlretrieve(url, tmp)
+                      
+                      dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", tmp], capture_output=True, text=True).stdout.strip())
+                      
+                      start, part = 0.0, 1
+                      while start < dur:
+                          chunk = f"out/{base}_part{part:03d}.mp3"
+                          subprocess.run(["ffmpeg", "-y", "-ss", str(start), "-t", "300", "-i", tmp, "-c:a", "libmp3lame", "-q:a", "4", "-nostats", "-loglevel", "error", chunk], capture_output=True)
+                          service.files().create(body={"name": os.path.basename(chunk), "parents": [fid]}, media_body=MediaFileUpload(chunk, resumable=True)).execute()
+                          print(f"Uploaded part {part}")
+                          os.remove(chunk)
+                          start += 299
+                          part += 1
+                      os.remove(tmp)
+              except Exception as e:
+                  print(f"Error: {e}")
+          print("Done")
+          '
 
-                      clean_title = ''.join(c for c in entry.title if c not in '/\\:*?"<>|')[:100]
-                      base_name = f'{name} - {clean_title}'
-                      
-                      if any(n.startswith(base_name) for n in existing_in_sub):
-                          print(f'SKIP already done: {base_name}')
-                          continue
-                      
-                      print(f'NEW episode: {base_name}')
-                      tmp = os.path.join('out', f'{base
+      - uses: actions/upload-artifact@v4
+        with:
+          name: podcasts
+          path: out/
