@@ -113,4 +113,87 @@ def split_audio(file_path, output_folder, podcast_name, episode_title):
 
     return chunk_files
 
-def process_
+def process_podcasts():
+    if not os.path.exists(OUTPUT_DIR):
+        os.makedirs(OUTPUT_DIR)
+
+    downloaded = load_downloaded()
+
+    for podcast_name, feed_url in RSS_FEEDS.items():
+        print(f"--- Fetching RSS for: {podcast_name} ---")
+        try:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+            response = requests.get(feed_url, headers=headers, timeout=30)
+            response.raise_for_status()
+            
+            root = ET.fromstring(response.content)
+            channel = root.find('channel')
+            if channel is None:
+                continue
+
+            item = channel.find('item')
+            if item is None:
+                continue
+
+            title_elem = item.find('title')
+            episode_title = title_elem.text if title_elem is not None else "Latest Episode"
+            
+            guid_elem = item.find('guid')
+            episode_id = guid_elem.text if guid_elem is not None else episode_title
+
+            enclosure = item.find('enclosure')
+            if enclosure is None or 'url' not in enclosure.attrib:
+                print(f"No audio enclosure found for {podcast_name}")
+                continue
+
+            audio_url = enclosure.attrib['url']
+
+            if episode_id in downloaded:
+                print(f"Already downloaded: {episode_title}")
+                continue
+
+            print(f"Found episode: {episode_title}")
+            print(f"Audio URL: {audio_url}")
+
+            safe_title = sanitize_filename(episode_title)
+            original_filename = f"{podcast_name} - {safe_title}.mp3"
+            local_filepath = os.path.join(OUTPUT_DIR, original_filename)
+
+            print(f"Downloading audio...")
+            res = requests.get(audio_url, headers=headers, stream=True, timeout=120)
+            res.raise_for_status()
+            with open(local_filepath, "wb") as f:
+                for chunk in res.iter_content(chunk_size=8192):
+                    f.write(chunk)
+
+            chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
+            print(f"Splitting audio into chunks...")
+            chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
+
+            if chunks:
+                print(f"Sending chunks via separate emails...")
+                total_parts = len(chunks)
+                success_all = True
+                
+                for idx, (chunk_path, chunk_name) in enumerate(chunks, start=1):
+                    sent = send_single_chunk_by_email(podcast_name, episode_title, chunk_path, chunk_name, idx, total_parts)
+                    if not sent:
+                        success_all = False
+
+                if success_all:
+                    save_downloaded(episode_id)
+                    print(f"Successfully processed and sent all parts for: {episode_title}")
+
+            if os.path.exists(local_filepath):
+                os.remove(local_filepath)
+            for cp, _ in chunks:
+                if os.path.exists(cp):
+                    os.remove(cp)
+            if os.path.exists(chunks_folder):
+                os.rmdir(chunks_folder)
+
+        except Exception as e:
+            print(f"Error processing {podcast_name}: {e}")
+
+if __name__ == "__main__":
+    process_podcasts()
