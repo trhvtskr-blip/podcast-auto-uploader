@@ -3,11 +3,11 @@ name: Podcast Auto Uploader
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 6 * * *'
+    - cron: '0 4 * * *'  # רץ אוטומטית כל יום בשעה 04:00 בבוקר (או לפי בחירתך)
 
 jobs:
   download:
-    runs-on: ubuntu-latest
+  - runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,14 +18,19 @@ jobs:
           python-version: '3.11'
 
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
 
       - name: Install dependencies
-        run: pip install feedparser requests google-api-python-client google-auth
+        run: |
+          pip install --upgrade pip
+          pip install requests google-api-python-client google-auth beautifulsoup4
 
       - name: Run script
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
-        run: python3 main.py
+        run: |
+          python3 main.py
