@@ -2,15 +2,16 @@ import os
 import re
 import subprocess
 import requests
-from bs4 import BeautifulSoup
+import xml.etree.ElementTree as ET
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-PODCAST_URLS = {
-    "Gadi_Taub": "https://podcasts.apple.com/il/podcast/%D7%92%D7%93%D7%99-%D7%98%D7%90%D7%95%D7%91-%D7%A9%D7%95%D7%9E%D7%A8-%D7%A1%D7%A3/id1826859303?l=he",
-    "Al_HaMashmaut": "https://podcasts.apple.com/il/podcast/%D7%A2%D7%9C-%D7%94%D7%9E%D7%A9%D7%9E%D7%A2%D7%95%D7%AA-%D7%A2%D7%A8%D7%95%D7%A5-%D7%A4%D7%9C%D7%99%D7%A1%D7%95%D7%A4%D7%99-%D7%A4%D7%95%D7%9C%D7%99%D7%98%D7%99-%D7%91%D7%94%D7%A0%D7%97%D7%99%D7%99%D7%AA-%D7%AA%D7%9E%D7%99%D7%A8-%D7%93%D7%95%D7%A8%D7%98%D7%9C/id1733670137?l=he",
-    "Tzemed_Reim": "https://podcasts.apple.com/il/podcast/%D7%A6%D7%9E%D7%93-%D7%A8%D7%A2%D7%99%D7%9D-%D7%99%D7%95%D7%AA%D7%9D-%D7%96%D7%9E%D7%A8%D7%99-%D7%95%D7%90%D7%99%D7%AA%D7%9E%D7%A8-%D7%A4%D7%9C%D7%99%D7%99%D7%A9%D7%9E%D7%9F/id6797520448?l=he"
+# כתובות ה-RSS המקוריות והמדויקות של הפודקאסטים
+RSS_FEEDS = {
+    "Gadi_Taub": "https://anchor.fm/s/fce9184c/podcast/rss",
+    "Al_HaMashmaut": "https://anchor.fm/s/f1947cb8/podcast/rss",
+    "Tzemed_Reim": "https://anchor.fm/s/fba1df70/podcast/rss",
 }
 
 OUTPUT_DIR = "podcasts"
@@ -79,8 +80,8 @@ def split_audio(file_path, output_folder):
     if duration <= 0:
         return []
 
-    chunk_duration = 300  
-    overlap = 1           
+    chunk_duration = 300  # 5 דקות
+    overlap = 1           # שנייה אחת חפיפה
     step = chunk_duration - overlap  
     
     start = 0
@@ -97,3 +98,93 @@ def split_audio(file_path, output_folder):
             "ffmpeg", "-y", "-ss", str(start), "-i", file_path,
             "-t", str(chunk_duration), "-acodec", "libmp3lame", "-b:a", "128k", output_path
         ]
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        
+        if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+            chunk_files.append((output_path, output_filename))
+        
+        start += step
+        part_num += 1
+
+    return chunk_files
+
+def process_podcasts():
+    if not os.path.exists(OUTPUT_DIR):
+        os.makedirs(OUTPUT_DIR)
+
+    downloaded = load_downloaded()
+    service = get_drive_service()
+
+    for podcast_name, feed_url in RSS_FEEDS.items():
+        print(f"--- Fetching RSS for: {podcast_name} ---")
+        try:
+            response = requests.get(feed_url, timeout=30)
+            response.raise_for_status()
+            
+            # ניתוח ה-XML של הפיד
+            root = ET.fromstring(response.content)
+            channel = root.find('channel')
+            if channel is None:
+                continue
+
+            item = channel.find('item')
+            if item is None:
+                continue
+
+            title_elem = item.find('title')
+            episode_title = title_elem.text if title_elem is not None else "Latest Episode"
+            
+            guid_elem = item.find('guid')
+            episode_id = guid_elem.text if guid_elem is not None else episode_title
+
+            enclosure = item.find('enclosure')
+            if enclosure is None or 'url' not in enclosure.attrib:
+                print(f"No audio enclosure found for {podcast_name}")
+                continue
+
+            audio_url = enclosure.attrib['url']
+
+            if episode_id in downloaded:
+                print(f"Already downloaded: {episode_title}")
+                continue
+
+            print(f"Found episode: {episode_title}")
+            print(f"Audio URL: {audio_url}")
+
+            safe_title = sanitize_filename(episode_title)
+            original_filename = f"{podcast_name} - {safe_title}.mp3"
+            local_filepath = os.path.join(OUTPUT_DIR, original_filename)
+
+            print(f"Downloading audio...")
+            res = requests.get(audio_url, stream=True, timeout=120)
+            res.raise_for_status()
+            with open(local_filepath, "wb") as f:
+                for chunk in res.iter_content(chunk_size=8192):
+                    f.write(chunk)
+
+            chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
+            print(f"Splitting audio into chunks...")
+            chunks = split_audio(local_filepath, chunks_folder)
+
+            if chunks:
+                print(f"Uploading to Google Drive...")
+                folder_id = create_drive_folder(service, original_filename, MAIN_FOLDER_ID)
+                for chunk_path, chunk_name in chunks:
+                    upload_file_to_drive(service, chunk_path, chunk_name, folder_id)
+
+                save_downloaded(episode_id)
+                print(f"Successfully processed and uploaded: {episode_title}")
+
+            if os.path.exists(local_filepath):
+                os.remove(local_filepath)
+            for cp, _ in chunks:
+                if os.path.exists(cp):
+                    os.remove(cp)
+            if os.path.exists(chunks_folder):
+                os.rmdir(chunks_folder)
+
+        except Exception as e:
+            print(f"Error processing {podcast_name}: {e}")
+
+if __name__ == "__main__":
+    process_podcasts()
