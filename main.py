@@ -7,14 +7,16 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# כתובות ה-RSS
+# כתובות ה-RSS המדויקות של הפודקאסטים שלך
 RSS_FEEDS = {
-    "Gadi_Taub": "https://pca.st/podcast/ed4e7b60-7858-0138-edeb-0acc26574db2", # גדי טאוב - שומר סף
+    "Gadi_Taub": "https://anchor.fm/s/fce9184c/podcast/rss",
+    "Al_HaMashmaut": "https://anchor.fm/s/f1947cb8/podcast/rss",
+    "Tzemed_Reim": "https://anchor.fm/s/fba1df70/podcast/rss",
 }
 
 OUTPUT_DIR = "podcasts"
 ARCHIVE_FILE = os.path.join(OUTPUT_DIR, "downloaded.txt")
-MAX_EPISODES = 1  # פרק אחרון לדוגמה (אפשר לשנות לפי הצורך)
+MAX_EPISODES = 1  # מוריד את הפרק האחרון מכל פודקאסט בכל ריצה
 
 # מזהה התיקייה הראשית בגוגל דרייב
 MAIN_FOLDER_ID = "1QKDU3sa7GJtgKmKLxT0cUgl243EQTeEW"
@@ -47,7 +49,6 @@ def get_drive_service():
     return build('drive', 'v3', credentials=creds)
 
 def create_drive_folder(service, folder_name, parent_id):
-    """יוצר תיקייה חדשה בגוגל דרייב ומחזיר את ה-ID שלה"""
     file_metadata = {
         'name': folder_name,
         'mimeType': 'application/vnd.google-apps.folder',
@@ -57,7 +58,6 @@ def create_drive_folder(service, folder_name, parent_id):
     return folder.get('id')
 
 def upload_file_to_drive(service, file_path, filename, parent_folder_id):
-    """מעלה קובץ בודד לתיקייה ספציפית בדרייב"""
     file_metadata = {
         'name': filename,
         'parents': [parent_folder_id]
@@ -67,7 +67,6 @@ def upload_file_to_drive(service, file_path, filename, parent_folder_id):
     print(f"Uploaded chunk: {filename} (ID: {file.get('id')})")
 
 def get_audio_duration(file_path):
-    """מחזיר את אורך קובץ האודיו בשניות באמצעות ffprobe"""
     cmd = [
         "ffprobe", "-v", "error", "-show_entries",
         "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file_path
@@ -79,15 +78,13 @@ def get_audio_duration(file_path):
         return 0.0
 
 def split_audio(file_path, output_folder):
-    """חיתוך האודיו לרצועות של 5 דקות (300 שניות) עם חפיפה של שנייה אחת"""
     duration = get_audio_duration(file_path)
     if duration <= 0:
-        print("Error getting audio duration.")
         return []
 
     chunk_duration = 300  # 5 דקות
     overlap = 1           # חפיפה של שנייה אחת
-    step = chunk_duration - overlap  # 299 שניות התקדמות לכל חלק
+    step = chunk_duration - overlap  
     
     start = 0
     part_num = 1
@@ -99,7 +96,6 @@ def split_audio(file_path, output_folder):
         output_filename = f"part_{part_num:03d}.mp3"
         output_path = os.path.join(output_folder, output_filename)
         
-        # פקודת ffmpeg לחיתוך מדויק
         cmd = [
             "ffmpeg", "-y", "-ss", str(start), "-i", file_path,
             "-t", str(chunk_duration), "-acodec", "libmp3lame", "-b:a", "128k", output_path
@@ -109,7 +105,6 @@ def split_audio(file_path, output_folder):
         
         if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
             chunk_files.append((output_path, output_filename))
-            print(f"Created chunk {part_num} (start: {start}s)")
         
         start += step
         part_num += 1
@@ -128,7 +123,6 @@ def process_podcasts():
         feed = feedparser.parse(feed_url)
 
         if not feed.entries:
-            print(f"No episodes found for {podcast_name}.")
             continue
 
         for entry in feed.entries[:MAX_EPISODES]:
@@ -144,7 +138,6 @@ def process_podcasts():
                     break
 
             if not audio_url:
-                print(f"No audio URL found for: {entry.title}")
                 continue
 
             safe_title = sanitize_filename(entry.title)
@@ -158,26 +151,18 @@ def process_podcasts():
                 with open(local_filepath, "wb") as f:
                     for chunk in response.iter_content(chunk_size=8192):
                         f.write(chunk)
-                print("Download completed.")
 
-                # חיתוך הקובץ לרצועות
-                print("Splitting audio into 5-minute chunks with 1s overlap...")
                 chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
                 chunks = split_audio(local_filepath, chunks_folder)
 
                 if chunks:
-                    # יצירת תיקייה חדשה בדרייב עבור הפרק עם השם המקורי
-                    print(f"Creating folder in Google Drive: {original_filename}")
                     episode_folder_id = create_drive_folder(service, original_filename, MAIN_FOLDER_ID)
-
-                    # העלאת כל הרצועות לתיקייה הייעודית בדרייב
                     for chunk_path, chunk_name in chunks:
                         upload_file_to_drive(service, chunk_path, chunk_name, episode_folder_id)
 
                     save_downloaded(episode_id)
                     print(f"Successfully processed and uploaded: {entry.title}")
 
-                # ניקוי קבצים מקומיים מהשרת
                 if os.path.exists(local_filepath):
                     os.remove(local_filepath)
                 for chunk_path, _ in chunks:
@@ -190,5 +175,4 @@ def process_podcasts():
                 print(f"Failed to process {entry.title}: {e}")
 
 if __name__ == "__main__":
-    print("Starting automated podcast pipeline (Download -> Split -> Upload)...")
     process_podcasts()
