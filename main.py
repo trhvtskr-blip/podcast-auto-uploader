@@ -3,6 +3,7 @@ import re
 import subprocess
 import requests
 import smtplib
+import zipfile
 from email.message import EmailMessage
 import xml.etree.ElementTree as ET
 
@@ -29,7 +30,7 @@ def save_downloaded(episode_id):
     with open(ARCHIVE_FILE, "a", encoding="utf-8") as f:
         f.write(episode_id + "\n")
 
-def send_chunk_batch_by_email(podcast_name, episode_title, batch_chunks, batch_num, total_batches):
+def send_chunk_batch_as_zip(podcast_name, episode_title, batch_chunks, batch_num, total_batches):
     email_user = os.environ.get("EMAIL_USER")
     email_pass = os.environ.get("EMAIL_PASS")
 
@@ -37,30 +38,47 @@ def send_chunk_batch_by_email(podcast_name, episode_title, batch_chunks, batch_n
         print("Error: EMAIL_USER or EMAIL_PASS environment variables are missing!")
         return False
 
+    safe_podcast = sanitize_filename(podcast_name)
+    safe_episode = sanitize_filename(episode_title)
+    zip_filename = f"{safe_podcast} - {safe_episode} - batch_{batch_num}_of_{total_batches}.zip"
+    zip_path = os.path.join(OUTPUT_DIR, zip_filename)
+
+    # יצירת קובץ ה-ZIP ואריזת הרצועות בתוכו
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+        for chunk_path, chunk_name in batch_chunks:
+            if os.path.exists(chunk_path):
+                zipf.write(chunk_path, arcname=chunk_name)
+
     msg = EmailMessage()
-    msg["Subject"] = f"[{podcast_name}] {episode_title} - חלקים {batch_num} מתוך {total_batches}"
+    msg["Subject"] = f"[{podcast_name}] {episode_title} - קבוצה {batch_num} מתוך {total_batches} (ZIP)"
     msg["From"] = email_user
     msg["To"] = email_user
-    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name}\nמצורפים חלקים קבוצה {batch_num} מתוך {total_batches}.")
+    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name}\nמצורף קובץ ZIP המרכז את קבוצה {batch_num} מתוך {total_batches}.")
 
-    for chunk_path, chunk_name in batch_chunks:
-        with open(chunk_path, "rb") as f:
-            file_data = f.read()
-        msg.add_attachment(
-            file_data,
-            maintype="audio",
-            subtype="mpeg",
-            filename=chunk_name
-        )
+    with open(zip_path, "rb") as f:
+        file_data = f.read()
+
+    msg.add_attachment(
+        file_data,
+        maintype="application",
+        subtype="zip",
+        filename=zip_filename
+    )
 
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
             smtp.login(email_user, email_pass)
             smtp.send_message(msg)
-        print(f"Successfully sent batch {batch_num}/{total_batches} for {episode_title}")
+        print(f"Successfully sent ZIP batch {batch_num}/{total_batches} for {episode_title}")
+        
+        # ניקוי קובץ ה-ZIP המקומי לאחר השליחה
+        if os.path.exists(zip_path):
+            os.remove(zip_path)
         return True
     except Exception as e:
-        print(f"Failed to send email for batch {batch_num}: {e}")
+        print(f"Failed to send email for ZIP batch {batch_num}: {e}")
+        if os.path.exists(zip_path):
+            os.remove(zip_path)
         return False
 
 def get_audio_duration(file_path):
@@ -127,7 +145,6 @@ def process_podcasts():
             if channel is None:
                 continue
 
-            # לוקחים את 3 הפרקים הראשונים בפיד
             items = channel.findall('item')[:3]
             if not items:
                 continue
@@ -169,20 +186,20 @@ def process_podcasts():
                 chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
 
                 if chunks:
-                    print(f"Sending chunks in batches of 5 via email...")
+                    print(f"Packing chunks into ZIP batches of 5 and sending via email...")
                     batch_size = 5
                     batches = [chunks[i:i + batch_size] for i in range(0, len(chunks), batch_size)]
                     total_batches = len(batches)
                     success_all = True
                     
                     for idx, batch in enumerate(batches, start=1):
-                        sent = send_chunk_batch_by_email(podcast_name, episode_title, batch, idx, total_batches)
+                        sent = send_chunk_batch_as_zip(podcast_name, episode_title, batch, idx, total_batches)
                         if not sent:
                             success_all = False
 
                     if success_all:
                         save_downloaded(episode_id)
-                        print(f"Successfully processed and sent all batches for: {episode_title}")
+                        print(f"Successfully processed and sent all ZIP batches for: {episode_title}")
 
                 if os.path.exists(local_filepath):
                     os.remove(local_filepath)
