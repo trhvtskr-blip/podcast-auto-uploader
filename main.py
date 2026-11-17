@@ -41,7 +41,7 @@ def send_chunk_batch_by_email(podcast_name, episode_title, batch_chunks, batch_n
     msg["Subject"] = f"[{podcast_name}] {episode_title} - חלקים {batch_num} מתוך {total_batches}"
     msg["From"] = email_user
     msg["To"] = email_user
-    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name}\nמצורף קובץ חלקים קבוצה {batch_num} מתוך {total_batches}.")
+    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name}\nמצורפים חלקים קבוצה {batch_num} מתוך {total_batches}.")
 
     for chunk_path, chunk_name in batch_chunks:
         with open(chunk_path, "rb") as f:
@@ -79,7 +79,7 @@ def split_audio(file_path, output_folder, podcast_name, episode_title):
     if duration <= 0:
         return []
 
-    chunk_duration = 270  # 4.5 דקות (270 שניות)
+    chunk_duration = 270  # 4.5 דקות
     overlap = 1           # שנייה חפיפה
     step = chunk_duration - overlap  
     
@@ -127,68 +127,70 @@ def process_podcasts():
             if channel is None:
                 continue
 
-            item = channel.find('item')
-            if item is None:
+            # לוקחים את 3 הפרקים הראשונים בפיד
+            items = channel.findall('item')[:3]
+            if not items:
                 continue
 
-            title_elem = item.find('title')
-            episode_title = title_elem.text if title_elem is not None else "Latest Episode"
-            
-            guid_elem = item.find('guid')
-            episode_id = guid_elem.text if guid_elem is not None else episode_title
-
-            enclosure = item.find('enclosure')
-            if enclosure is None or 'url' not in enclosure.attrib:
-                print(f"No audio enclosure found for {podcast_name}")
-                continue
-
-            audio_url = enclosure.attrib['url']
-
-            if episode_id in downloaded:
-                print(f"Already downloaded: {episode_title}")
-                continue
-
-            print(f"Found episode: {episode_title}")
-            print(f"Audio URL: {audio_url}")
-
-            safe_title = sanitize_filename(episode_title)
-            original_filename = f"{podcast_name} - {safe_title}.mp3"
-            local_filepath = os.path.join(OUTPUT_DIR, original_filename)
-
-            print(f"Downloading audio...")
-            res = requests.get(audio_url, headers=headers, stream=True, timeout=120)
-            res.raise_for_status()
-            with open(local_filepath, "wb") as f:
-                for chunk in res.iter_content(chunk_size=8192):
-                    f.write(chunk)
-
-            chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
-            print(f"Splitting audio into chunks (4.5 mins each)...")
-            chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
-
-            if chunks:
-                print(f"Sending chunks in batches of 5 via email...")
-                batch_size = 5
-                batches = [chunks[i:i + batch_size] for i in range(0, len(chunks), batch_size)]
-                total_batches = len(batches)
-                success_all = True
+            for item in items:
+                title_elem = item.find('title')
+                episode_title = title_elem.text if title_elem is not None else "Latest Episode"
                 
-                for idx, batch in enumerate(batches, start=1):
-                    sent = send_chunk_batch_by_email(podcast_name, episode_title, batch, idx, total_batches)
-                    if not sent:
-                        success_all = False
+                guid_elem = item.find('guid')
+                episode_id = guid_elem.text if guid_elem is not None else episode_title
 
-                if success_all:
-                    save_downloaded(episode_id)
-                    print(f"Successfully processed and sent all batches for: {episode_title}")
+                enclosure = item.find('enclosure')
+                if enclosure is None or 'url' not in enclosure.attrib:
+                    print(f"No audio enclosure found for episode: {episode_title}")
+                    continue
 
-            if os.path.exists(local_filepath):
-                os.remove(local_filepath)
-            for cp, _ in chunks:
-                if os.path.exists(cp):
-                    os.remove(cp)
-            if os.path.exists(chunks_folder):
-                os.rmdir(chunks_folder)
+                audio_url = enclosure.attrib['url']
+
+                if episode_id in downloaded:
+                    print(f"Already downloaded: {episode_title}")
+                    continue
+
+                print(f"Found new episode: {episode_title}")
+                print(f"Audio URL: {audio_url}")
+
+                safe_title = sanitize_filename(episode_title)
+                original_filename = f"{podcast_name} - {safe_title}.mp3"
+                local_filepath = os.path.join(OUTPUT_DIR, original_filename)
+
+                print(f"Downloading audio...")
+                res = requests.get(audio_url, headers=headers, stream=True, timeout=120)
+                res.raise_for_status()
+                with open(local_filepath, "wb") as f:
+                    for chunk in res.iter_content(chunk_size=8192):
+                        f.write(chunk)
+
+                chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
+                print(f"Splitting audio into chunks (4.5 mins each)...")
+                chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
+
+                if chunks:
+                    print(f"Sending chunks in batches of 5 via email...")
+                    batch_size = 5
+                    batches = [chunks[i:i + batch_size] for i in range(0, len(chunks), batch_size)]
+                    total_batches = len(batches)
+                    success_all = True
+                    
+                    for idx, batch in enumerate(batches, start=1):
+                        sent = send_chunk_batch_by_email(podcast_name, episode_title, batch, idx, total_batches)
+                        if not sent:
+                            success_all = False
+
+                    if success_all:
+                        save_downloaded(episode_id)
+                        print(f"Successfully processed and sent all batches for: {episode_title}")
+
+                if os.path.exists(local_filepath):
+                    os.remove(local_filepath)
+                for cp, _ in chunks:
+                    if os.path.exists(cp):
+                        os.remove(cp)
+                if os.path.exists(chunks_folder):
+                    os.rmdir(chunks_folder)
 
         except Exception as e:
             print(f"Error processing {podcast_name}: {e}")
