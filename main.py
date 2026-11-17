@@ -7,11 +7,10 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# כתובות ה-RSS המקוריות והמדויקות של הפודקאסטים
 RSS_FEEDS = {
-    "Gadi_Taub": "https://anchor.fm/s/fce9184c/podcast/rss",
-    "Al_HaMashmaut": "https://anchor.fm/s/f1947cb8/podcast/rss",
-    "Tzemed_Reim": "https://anchor.fm/s/fba1df70/podcast/rss",
+    "Gadi_Taub": "https://feeds.captivate.fm/shomersaf/",
+    "Al_HaMashmaut": "https://rss.buzzsprout.com/278171.rss",
+    "Tzemed_Reim": "https://anchor.fm/s/11479e1e4/podcast/rss",
 }
 
 OUTPUT_DIR = "podcasts"
@@ -81,7 +80,7 @@ def split_audio(file_path, output_folder):
         return []
 
     chunk_duration = 300  # 5 דקות
-    overlap = 1           # שנייה אחת חפיפה
+    overlap = 1           
     step = chunk_duration - overlap  
     
     start = 0
@@ -118,10 +117,10 @@ def process_podcasts():
     for podcast_name, feed_url in RSS_FEEDS.items():
         print(f"--- Fetching RSS for: {podcast_name} ---")
         try:
-            response = requests.get(feed_url, timeout=30)
+            headers = {"User-Agent": "Mozilla/5.0"}
+            response = requests.get(feed_url, headers=headers, timeout=30)
             response.raise_for_status()
             
-            # ניתוח ה-XML של הפיד
             root = ET.fromstring(response.content)
             channel = root.find('channel')
             if channel is None:
