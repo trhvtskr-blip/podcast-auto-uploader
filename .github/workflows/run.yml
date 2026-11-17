@@ -18,17 +18,23 @@ jobs:
 
       - name: Download, Split and Upload
         env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
         run: |
           python3 << 'PYEOF'
-          import requests, feedparser, os, json, subprocess, urllib.request
-          from google.oauth2 import service_account
+          import requests, feedparser, os, subprocess, urllib.request
+          from google.oauth2.credentials import Credentials
           from googleapiclient.discovery import build
           from googleapiclient.http import MediaFileUpload
 
-          # --- התחברות לדרייב ---
-          creds = service_account.Credentials.from_service_account_info(
-              json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON']), 
+          # --- התחברות לדרייב דרך OAuth 2.0 ---
+          creds = Credentials(
+              token=None,
+              refresh_token=os.environ['GDRIVE_REFRESH_TOKEN'],
+              client_id=os.environ['GDRIVE_CLIENT_ID'],
+              client_secret=os.environ['GDRIVE_CLIENT_SECRET'],
+              token_uri='https://oauth2.googleapis.com/token',
               scopes=['https://www.googleapis.com/auth/drive']
           )
           service = build('drive', 'v3', credentials=creds)
@@ -70,87 +76,4 @@ jobs:
               )
               return float(out.stdout.strip())
 
-          os.makedirs('out', exist_ok=True)
-          ids = {
-            '6797520448': 'tzmd-raim',
-            '1733670137': 'al-hamashmaut',
-            '1513036842': 'gadi-taub',
-          }
-
-          for pid, name in ids.items():
-              try:
-                  print(f"\n--- Checking podcast: {name} ---")
-                  r = requests.get(f'https://itunes.apple.com/lookup?id={pid}&country=IL&entity=podcast', timeout=30).json()
-                  if not r.get('results'):
-                      print(f"Podcast ID {pid} not found on iTunes.")
-                      continue
-                  
-                  feed_url = r['results'][0]['feedUrl']
-                  feed = feedparser.parse(feed_url)
-                  subfolder_id = get_or_create_subfolder(name)
-                  existing_in_sub = list_files_in_folder(subfolder_id)
-                  print(f'Already in Drive ({name}): {len(existing_in_sub)} files')
-
-                  for entry in feed.entries[:3]:
-                      audio_url = None
-                      if 'enclosures' in entry and entry.enclosures:
-                          audio_url = entry.enclosures[0].href
-                      elif 'links' in entry:
-                          for link in entry.links:
-                              if 'audio' in link.get('type', ''):
-                                  audio_url = link.get('href')
-                                  break
-                      
-                      if not audio_url:
-                          print(f"Skipping entry without audio link: {entry.get('title', 'Unknown')}")
-                          continue
-
-                      clean_title = ''.join(c for c in entry.title if c not in '/\\:*?"<>|')[:100]
-                      base_name = f'{name} - {clean_title}'
-                      
-                      # בדיקה האם כבר קיימים חלקים של הפרק בתיקייה הספציפית
-                      if any(n.startswith(base_name) for n in existing_in_sub):
-                          print(f'SKIP already done: {base_name}')
-                          continue
-                      
-                      print(f'NEW episode: {base_name}')
-                      tmp = os.path.join('out', f'{base_name}.mp3')
-                      
-                      try:
-                          urllib.request.urlretrieve(audio_url, tmp)
-                          dur = get_duration(tmp)
-                      except Exception as e:
-                          print(f"Error downloading or analyzing {base_name}: {e}")
-                          if os.path.exists(tmp):
-                              os.remove(tmp)
-                          continue
-
-                      # חיתוך ל-5 דקות (300 שניות) עם חפיפה של שניה אחת (299)
-                      start = 0.0
-                      part = 1
-                      while start < dur:
-                          chunk = os.path.join('out', f'{base_name}_part{part:03d}.mp3')
-                          subprocess.run([
-                              'ffmpeg', '-y', '-ss', str(start), '-t', '300', '-i', tmp, 
-                              '-c:a', 'libmp3lame', '-q:a', '4', '-nostats', '-loglevel', 'error', chunk
-                          ], capture_output=True)
-                          
-                          media = MediaFileUpload(chunk, resumable=True)
-                          service.files().create(body={'name': os.path.basename(chunk), 'parents': [subfolder_id]}, media_body=media).execute()
-                          print(f'Uploaded part {part} for {base_name}')
-                          
-                          os.remove(chunk)
-                          start += 299
-                          part += 1
-                      
-                      os.remove(tmp)
-              except Exception as e:
-                  print(f"Error processing podcast {name}: {e}")
-
-          print('Done')
-          PYEOF
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: podcasts
-          path: out/
+          os.makedirs('out', exist_ok=
