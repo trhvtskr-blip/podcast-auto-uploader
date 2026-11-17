@@ -29,7 +29,7 @@ def save_downloaded(episode_id):
     with open(ARCHIVE_FILE, "a", encoding="utf-8") as f:
         f.write(episode_id + "\n")
 
-def send_single_chunk_by_email(podcast_name, episode_title, chunk_path, chunk_name, part_num, total_parts):
+def send_chunk_batch_by_email(podcast_name, episode_title, batch_chunks, batch_num, total_batches):
     email_user = os.environ.get("EMAIL_USER")
     email_pass = os.environ.get("EMAIL_PASS")
 
@@ -38,29 +38,29 @@ def send_single_chunk_by_email(podcast_name, episode_title, chunk_path, chunk_na
         return False
 
     msg = EmailMessage()
-    msg["Subject"] = f"[{podcast_name}] {episode_title} - חלק {part_num} מתוך {total_parts}"
+    msg["Subject"] = f"[{podcast_name}] {episode_title} - חלקים {batch_num} מתוך {total_batches}"
     msg["From"] = email_user
     msg["To"] = email_user
-    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name}\nרצועה מספר {part_num} מתוך {total_parts} מצורפת להודעה זו.")
+    msg.set_content(f"הפרק '{episode_title}' מתוך הפודקאסט {podcast_name}\nמצורף קובץ חלקים קבוצה {batch_num} מתוך {total_batches}.")
 
-    with open(chunk_path, "rb") as f:
-        file_data = f.read()
-    
-    msg.add_attachment(
-        file_data,
-        maintype="audio",
-        subtype="mpeg",
-        filename=chunk_name
-    )
+    for chunk_path, chunk_name in batch_chunks:
+        with open(chunk_path, "rb") as f:
+            file_data = f.read()
+        msg.add_attachment(
+            file_data,
+            maintype="audio",
+            subtype="mpeg",
+            filename=chunk_name
+        )
 
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
             smtp.login(email_user, email_pass)
             smtp.send_message(msg)
-        print(f"Successfully sent chunk {part_num}/{total_parts} for {episode_title}")
+        print(f"Successfully sent batch {batch_num}/{total_batches} for {episode_title}")
         return True
     except Exception as e:
-        print(f"Failed to send email for chunk {part_num}: {e}")
+        print(f"Failed to send email for batch {batch_num}: {e}")
         return False
 
 def get_audio_duration(file_path):
@@ -79,8 +79,8 @@ def split_audio(file_path, output_folder, podcast_name, episode_title):
     if duration <= 0:
         return []
 
-    chunk_duration = 300  # 5 דקות
-    overlap = 1           
+    chunk_duration = 270  # 4.5 דקות (270 שניות)
+    overlap = 1           # שנייה חפיפה
     step = chunk_duration - overlap  
     
     start = 0
@@ -88,10 +88,6 @@ def split_audio(file_path, output_folder, podcast_name, episode_title):
     chunk_files = []
 
     os.makedirs(output_folder, exist_ok=True)
-
-    # נחשב מראש כמה חלקים יהיו כדי לדעת לכתוב בכותרת
-    estimated_duration = duration
-    total_parts_est = int((estimated_duration // step) + 1)
 
     while start < duration:
         safe_podcast = sanitize_filename(podcast_name)
@@ -167,22 +163,24 @@ def process_podcasts():
                     f.write(chunk)
 
             chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
-            print(f"Splitting audio into chunks...")
+            print(f"Splitting audio into chunks (4.5 mins each)...")
             chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
 
             if chunks:
-                print(f"Sending chunks via separate emails...")
-                total_parts = len(chunks)
+                print(f"Sending chunks in batches of 5 via email...")
+                batch_size = 5
+                batches = [chunks[i:i + batch_size] for i in range(0, len(chunks), batch_size)]
+                total_batches = len(batches)
                 success_all = True
                 
-                for idx, (chunk_path, chunk_name) in enumerate(chunks, start=1):
-                    sent = send_single_chunk_by_email(podcast_name, episode_title, chunk_path, chunk_name, idx, total_parts)
+                for idx, batch in enumerate(batches, start=1):
+                    sent = send_chunk_batch_by_email(podcast_name, episode_title, batch, idx, total_batches)
                     if not sent:
                         success_all = False
 
                 if success_all:
                     save_downloaded(episode_id)
-                    print(f"Successfully processed and sent all parts for: {episode_title}")
+                    print(f"Successfully processed and sent all batches for: {episode_title}")
 
             if os.path.exists(local_filepath):
                 os.remove(local_filepath)
