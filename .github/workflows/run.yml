@@ -1,92 +1,31 @@
-name: Download Podcasts
+name: Podcast Auto Uploader
+
 on:
+  workflow_dispatch:
   schedule:
     - cron: '0 6 * * *'
-    - cron: '0 18 * * *'
-  workflow_dispatch:
 
 jobs:
   download:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: pip install feedparser requests google-api-python-client google-auth
 
-      - name: Download, Split and Upload
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install dependencies
+        run: pip install feedparser requests google-api-python-client google-auth
+
+      - name: Run script
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
-        run: |
-          python3 -c '
-          import os, requests, feedparser, subprocess, urllib.request
-          from google.oauth2.credentials import Credentials
-          from googleapiclient.discovery import build
-          from googleapiclient.http import MediaFileUpload
-
-          creds = Credentials(None, refresh_token=os.environ["GDRIVE_REFRESH_TOKEN"], client_id=os.environ["GDRIVE_CLIENT_ID"], client_secret=os.environ["GDRIVE_CLIENT_SECRET"], token_uri="https://oauth2.googleapis.com/token", scopes=["https://www.googleapis.com/auth/drive"])
-          service = build("drive", "v3", credentials=creds)
-          pid_folder = "1QKDU3sa7GJtgKmKLxT0cUgl243EQTeEW"
-
-          def get_folder(name):
-              res = service.files().list(q=f"'\''{pid_folder}'\'' in parents and name='\''{name}'\'' and mimeType='\''application/vnd.google-apps.folder'\'' and trashed=false", fields="files(id)").execute()
-              if res.get("files"): return res["files"][0]["id"]
-              return service.files().create(body={"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [pid_folder]}, fields="id").execute()["id"]
-
-          def get_files(fid):
-              names, token = set(), None
-              while True:
-                  res = service.files().list(q=f"'\''{fid}'\'' in parents and trashed=false", fields="nextPageToken, files(name)", pageSize=1000, pageToken=token).execute()
-                  names.update(f["name"] for f in res.get("files", []))
-                  token = res.get("nextPageToken")
-                  if not token: break
-              return names
-
-          os.makedirs("out", exist_ok=True)
-          for pid, name in {"6797520448": "tzmd-raim", "1733670137": "al-hamashmaut", "1513036842": "gadi-taub"}.items():
-              try:
-                  print(f"\n--- {name} ---")
-                  r = requests.get(f"https://itunes.apple.com/lookup?id={pid}&country=IL&entity=podcast", timeout=30).json()
-                  if not r.get("results"): continue
-                  feed = feedparser.parse(r["results"][0]["feedUrl"])
-                  fid = get_folder(name)
-                  existing = get_files(fid)
-
-                  for entry in feed.entries[:3]:
-                      url = entry.enclosures[0].href if "enclosures" in entry and entry.enclosures else None
-                      if not url: continue
-                      title = "".join(c for c in entry.title if c not in "/\\:*?\"<>|")[:80]
-                      base = f"{name} - {title}"
-                      if any(n.startswith(base) for n in existing): 
-                          print(f"Skipping {base}")
-                          continue
-                      
-                      print(f"Downloading {base}")
-                      tmp = f"out/{base}.mp3"
-                      urllib.request.urlretrieve(url, tmp)
-                      
-                      dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", tmp], capture_output=True, text=True).stdout.strip())
-                      
-                      start, part = 0.0, 1
-                      while start < dur:
-                          chunk = f"out/{base}_part{part:03d}.mp3"
-                          subprocess.run(["ffmpeg", "-y", "-ss", str(start), "-t", "300", "-i", tmp, "-c:a", "libmp3lame", "-q:a", "4", "-nostats", "-loglevel", "error", chunk], capture_output=True)
-                          service.files().create(body={"name": os.path.basename(chunk), "parents": [fid]}, media_body=MediaFileUpload(chunk, resumable=True)).execute()
-                          print(f"Uploaded part {part}")
-                          os.remove(chunk)
-                          start += 299
-                          part += 1
-                      os.remove(tmp)
-              except Exception as e:
-                  print(f"Error: {e}")
-          print("Done")
-          '
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: podcasts
-          path: out/
+        run: python3 main.py
