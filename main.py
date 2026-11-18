@@ -1,4 +1,4 @@
-import os
+Import os
 import re
 import subprocess
 import requests
@@ -43,13 +43,11 @@ def send_chunk_batch_as_zip(podcast_name, episode_title, batch_chunks, batch_num
     zip_filename = f"{safe_podcast} - {safe_episode} - batch_{batch_num}_of_{total_batches}.zip"
     zip_path = os.path.join(OUTPUT_DIR, zip_filename)
 
-    # יצירת קובץ ה-ZIP עם בדיקת תקינות שהקובץ אינו ריק
+    # יצירת קובץ ה-ZIP ואריזת הרצועות בתוכו
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
         for chunk_path, chunk_name in batch_chunks:
-            if os.path.exists(chunk_path) and os.path.getsize(chunk_path) > 0:
+            if os.path.exists(chunk_path):
                 zipf.write(chunk_path, arcname=chunk_name)
-            else:
-                print(f"Warning: Chunk file is missing or empty: {chunk_path}")
 
     msg = EmailMessage()
     msg["Subject"] = f"[{podcast_name}] {episode_title} - קבוצה {batch_num} מתוך {total_batches} (ZIP)"
