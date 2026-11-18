@@ -1,13 +1,19 @@
 name: Podcast Auto Uploader
 
 on:
-  workflow_dispatch:
   schedule:
-    - cron: '0 4 * * *'
+    # 07:30 בבוקר שעון ישראל (05:30 UTC)
+    - cron: '30 5 * * *'
+    # 14:00 בצהריים שעון ישראל (12:00 UTC)
+    - cron: '0 12 * * *'
+    # 21:00 בערב שעון ישראל (19:00 UTC)
+    - cron: '0 19 * * *'
+  workflow_dispatch:
 
 jobs:
-  download:
+  run-podcast-script:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,18 +24,23 @@ jobs:
           python-version: '3.11'
 
       - name: Install FFmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
-          pip install requests beautifulsoup4
+          python -m pip install --upgrade pip
+          pip install requests
 
       - name: Run script
         env:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+        run: python3 main.py
+
+      - name: Commit updated downloaded.txt
         run: |
-          python3 main.py
+          git config --global user.name "GitHub Actions Bot"
+          git config --global user.email "actions@github.com"
+          git add podcasts/downloaded.txt
+          git diff --staged --quiet || git commit -m "Update downloaded history [skip ci]"
+          git push
