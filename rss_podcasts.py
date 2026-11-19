@@ -1,7 +1,5 @@
 import os
 import re
-import json
-import time
 import zipfile
 import smtplib
 import subprocess
@@ -24,14 +22,9 @@ RSS_FEEDS = {
     "HaLiberal": "https://feeds.buzzsprout.com/2178304.rss",
 }
 
-BROWSER_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36"
-    ),
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "application/rss+xml, application/xml, text/xml, */*;q=0.8",
-    "Accept-Language": "he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 
@@ -188,18 +181,22 @@ def find_audio_url(entry) -> str:
     return ""
 
 
-def fetch_feed_data(feed_url: str, podcast_name: str):
-    resp = requests.get(feed_url, headers=BROWSER_HEADERS, timeout=30)
-    print(f"[{podcast_name}] HTTP {resp.status_code}, size: {len(resp.content)} bytes")
-    resp.raise_for_status()
-    parsed = feedparser.parse(resp.content)
-    if getattr(parsed, "bozo", False):
-        print(f"[{podcast_name}] Feedparser warning (bozo): {getattr(parsed, 'bozo_exception', '')}")
-    return parsed
+def fetch_feed_smart(feed_url: str, podcast_name: str):
+    try:
+        resp = requests.get(feed_url, headers=HEADERS, timeout=30)
+        print(f"[{podcast_name}] requests status={resp.status_code}, final_url={resp.url}, bytes={len(resp.content)}")
+        if resp.status_code == 200 and resp.content:
+            return feedparser.parse(resp.content)
+    except Exception as req_err:
+        print(f"[{podcast_name}] requests fallback to feedparser due to: {req_err}")
+
+    direct = feedparser.parse(feed_url)
+    print(f"[{podcast_name}] direct feedparser status={getattr(direct, 'status', 'N/A')}, entries={len(direct.entries or [])}")
+    return direct
 
 
 def download_file(url: str, dest_path: str) -> bool:
-    with requests.get(url, headers=BROWSER_HEADERS, stream=True, timeout=180) as r:
+    with requests.get(url, headers=HEADERS, stream=True, timeout=180) as r:
         r.raise_for_status()
         with open(dest_path, "wb") as f:
             for chunk in r.iter_content(chunk_size=8192):
@@ -215,7 +212,7 @@ def process_rss_feeds() -> None:
     for podcast_name, feed_url in RSS_FEEDS.items():
         print(f"--- Fetching RSS for: {podcast_name} ---")
         try:
-            feed = fetch_feed_data(feed_url, podcast_name)
+            feed = fetch_feed_smart(feed_url, podcast_name)
             entries = feed.entries or []
             if not entries:
                 print(f"No entries found for {podcast_name}")
