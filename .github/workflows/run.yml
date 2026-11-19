@@ -10,8 +10,11 @@ on:
     - cron: '0 19 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  run-podcast-script:
+  rss-podcasts:
     runs-on: ubuntu-latest
 
     steps:
@@ -21,7 +24,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.10'
 
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -29,18 +32,54 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests
+          pip install requests feedparser
 
-      - name: Run script
+      - name: Run RSS script
         env:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-        run: python3 main.py
+        run: python3 rss_podcasts.py
 
-      - name: Commit updated downloaded.txt
+      - name: Commit updated downloaded.txt (RSS)
         run: |
           git config --global user.name "GitHub Actions Bot"
           git config --global user.email "actions@github.com"
           git add podcasts/downloaded.txt
-          git diff --staged --quiet || git commit -m "Update downloaded history [skip ci]"
+          git diff --staged --quiet || git commit -m "Update downloaded history (RSS) [skip ci]"
+          git push
+
+  youtube-podcasts:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -U yt-dlp requests feedparser
+
+      - name: Run YouTube script
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+        run: python3 youtube_podcasts.py
+
+      - name: Commit updated downloaded.txt (YouTube)
+        continue-on-error: true
+        run: |
+          git config --global user.name "GitHub Actions Bot"
+          git config --global user.email "actions@github.com"
+          git add podcasts/downloaded.txt
+          git diff --staged --quiet || git commit -m "Update downloaded history (YouTube) [skip ci]"
           git push
