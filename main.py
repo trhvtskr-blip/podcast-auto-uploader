@@ -11,6 +11,8 @@ RSS_FEEDS = {
     "Gadi_Taub": "https://feeds.captivate.fm/shomersaf/",
     "Al_HaMashmaut": "https://rss.buzzsprout.com/278171.rss",
     "Tzemed_Reim": "https://anchor.fm/s/11479e1e4/podcast/rss",
+    "Nadav_Perry": "https://anchor.fm/s/10ea64dc0/podcast/rss",
+    "HaLiberal_Rafael": "https://anchor.fm/s/1152a1cbc/podcast/rss",
 }
 
 OUTPUT_DIR = "podcasts"
@@ -99,7 +101,7 @@ def split_audio(file_path, output_folder, podcast_name, episode_title):
     if duration <= 0:
         return []
 
-    chunk_duration = 270  # 4.5 דקות
+    chunk_duration = 255  # 4 דקות ורבע (255 שניות)
     overlap = 1           # שנייה חפיפה
     step = chunk_duration - overlap  
     
@@ -147,7 +149,7 @@ def process_podcasts():
             if channel is None:
                 continue
 
-            items = channel.findall('item')[:3]
+            items = channel.findall('item')[:2]
             if not items:
                 continue
 
@@ -184,7 +186,7 @@ def process_podcasts():
                         f.write(chunk)
 
                 chunks_folder = os.path.join(OUTPUT_DIR, safe_title)
-                print(f"Splitting audio into chunks (4.5 mins each)...")
+                print(f"Splitting audio into chunks (4.25 mins each)...")
                 chunks = split_audio(local_filepath, chunks_folder, podcast_name, episode_title)
 
                 if chunks:
