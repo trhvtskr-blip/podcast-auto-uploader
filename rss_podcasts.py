@@ -24,10 +24,22 @@ RSS_FEEDS = {
     "HaLiberal": "https://feeds.buzzsprout.com/2178304.rss",
 }
 
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/rss+xml, application/xml, text/xml, */*;q=0.8",
+    "Accept-Language": "he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+
+
 def sanitize_filename(name: str) -> str:
     cleaned = re.sub(r'[\\/*?:"<>|]', "_", name)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:100] or "episode"
+
 
 def load_downloaded() -> set:
     os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -36,10 +48,12 @@ def load_downloaded() -> set:
     with open(DOWNLOADED_FILE, "r", encoding="utf-8") as f:
         return {line.strip() for line in f if line.strip()}
 
+
 def save_downloaded(episode_id: str) -> None:
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     with open(DOWNLOADED_FILE, "a", encoding="utf-8") as f:
         f.write(f"{episode_id}\n")
+
 
 def get_audio_duration(file_path: str) -> float:
     cmd = [
@@ -56,6 +70,7 @@ def get_audio_duration(file_path: str) -> float:
         return float(res.stdout.strip())
     except ValueError:
         return 0.0
+
 
 def split_audio(input_file: str, chunks_folder: str, podcast_name: str, episode_title: str) -> list:
     os.makedirs(chunks_folder, exist_ok=True)
@@ -89,6 +104,7 @@ def split_audio(input_file: str, chunks_folder: str, podcast_name: str, episode_
         part_num += 1
 
     return chunks
+
 
 def send_chunk_batch_as_zip(podcast_name: str, episode_title: str, batch_files: list, batch_idx: int, total_batches: int) -> bool:
     smtp_server = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
@@ -141,6 +157,7 @@ def send_chunk_batch_as_zip(podcast_name: str, episode_title: str, batch_files: 
             except OSError:
                 pass
 
+
 def cleanup_temp_files(audio_file: str, chunks: list, chunks_folder: str) -> None:
     for p in chunks:
         if os.path.exists(p):
@@ -159,6 +176,7 @@ def cleanup_temp_files(audio_file: str, chunks: list, chunks_folder: str) -> Non
         except OSError:
             pass
 
+
 def find_audio_url(entry) -> str:
     for enc in entry.get("enclosures", []) or []:
         href = enc.get("href") or enc.get("url")
@@ -169,15 +187,26 @@ def find_audio_url(entry) -> str:
             return link.get("href")
     return ""
 
+
+def fetch_feed_data(feed_url: str, podcast_name: str):
+    resp = requests.get(feed_url, headers=BROWSER_HEADERS, timeout=30)
+    print(f"[{podcast_name}] HTTP {resp.status_code}, size: {len(resp.content)} bytes")
+    resp.raise_for_status()
+    parsed = feedparser.parse(resp.content)
+    if getattr(parsed, "bozo", False):
+        print(f"[{podcast_name}] Feedparser warning (bozo): {getattr(parsed, 'bozo_exception', '')}")
+    return parsed
+
+
 def download_file(url: str, dest_path: str) -> bool:
-    headers = {"User-Agent": "Mozilla/5.0"}
-    with requests.get(url, headers=headers, stream=True, timeout=180) as r:
+    with requests.get(url, headers=BROWSER_HEADERS, stream=True, timeout=180) as r:
         r.raise_for_status()
         with open(dest_path, "wb") as f:
             for chunk in r.iter_content(chunk_size=8192):
                 if chunk:
                     f.write(chunk)
     return os.path.exists(dest_path) and os.path.getsize(dest_path) > 0
+
 
 def process_rss_feeds() -> None:
     os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -186,7 +215,7 @@ def process_rss_feeds() -> None:
     for podcast_name, feed_url in RSS_FEEDS.items():
         print(f"--- Fetching RSS for: {podcast_name} ---")
         try:
-            feed = feedparser.parse(feed_url)
+            feed = fetch_feed_data(feed_url, podcast_name)
             entries = feed.entries or []
             if not entries:
                 print(f"No entries found for {podcast_name}")
@@ -239,6 +268,7 @@ def process_rss_feeds() -> None:
 
         except Exception as e:
             print(f"[RSS error] {podcast_name}: {e}")
+
 
 if __name__ == "__main__":
     process_rss_feeds()
