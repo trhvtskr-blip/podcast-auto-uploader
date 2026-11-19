@@ -16,3 +16,9 @@ a67fa529-8f76-48dd-adf9-3b401082d378
 d2c00371-c9bd-4686-97b4-e8b87d41513a
 rss:Nadav_Perry:06456520-ad56-4f43-91b9-167d0e2589a5
 rss:Nadav_Perry:f399080b-351b-41ad-a99b-8fcfd390f9f4
+rss:Tzemed_Reim:07dffa73-9b28-43f7-9c40-04a18c6442c6
+rss:Tzemed_Reim:35a35bf0-2cba-412b-bf73-a3fa00227ef0
+rss:HaLiberal:01240395-e3ea-4db3-8353-0b060f7f559c
+rss:HaLiberal:a67fa529-8f76-48dd-adf9-3b401082d378
+rss:Gadi_Taub:27acc19b-5371-4b37-892e-8cc8f1008e11
+rss:Gadi_Taub:bdad89d8-b133-45f9-a4b3-86ccc34ecfc4
