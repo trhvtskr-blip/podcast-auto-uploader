@@ -3,7 +3,7 @@ from email.message import EmailMessage
 OUTPUT_DIR="podcasts"
 DOWNLOADED_FILE=os.path.join(OUTPUT_DIR,"downloaded_youtube.txt")
 CHUNK_SECONDS=255;OVERLAP_SECONDS=1;BATCH_SIZE=5
-YOUTUBE_FEEDS={}
+YOUTUBE_FEEDS={"HaKabranit":"https://www.youtube.com/playlist?list=PLcv3NFnLaZVasCHfk6TUJ57_RM_BnlPHB"}
 def sanitize_filename(n):
     c=re.sub(r'[\\/*?:"<>|]',"_",n);c=re.sub(r"\s+"," ",c).strip();return c[:100] or "episode"
 def load_downloaded(p=DOWNLOADED_FILE):
@@ -57,8 +57,11 @@ def cleanup_temp_files(audio,chunks,folder):
         try: os.remove(audio)
         except: pass
 def process_youtube_feeds():
+    os.makedirs(OUTPUT_DIR,exist_ok=True)
+    if not os.path.exists(DOWNLOADED_FILE):
+        open(DOWNLOADED_FILE,"w",encoding="utf-8").close()
     if not YOUTUBE_FEEDS: print("No YouTube feeds configured. Skipping YouTube step.");return
-    os.makedirs(OUTPUT_DIR,exist_ok=True);downloaded=load_downloaded()
+    downloaded=load_downloaded()
     for pod,url in YOUTUBE_FEEDS.items():
         print(f"--- Fetching YouTube playlist for: {pod} ---")
         try:
