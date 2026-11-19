@@ -33,7 +33,6 @@ jobs:
           git diff --staged --quiet || git commit -m "Update RSS downloaded history [skip ci]"
           git pull --rebase origin main || true
           git push
-
   youtube-job:
     runs-on: ubuntu-latest
     continue-on-error: true
