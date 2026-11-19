@@ -9,80 +9,38 @@ import requests
 
 OUTPUT_DIR = "podcasts"
 DOWNLOADED_FILE = os.path.join(OUTPUT_DIR, "downloaded.txt")
-
 CHUNK_SECONDS = 255
 OVERLAP_SECONDS = 1
 BATCH_SIZE = 5
 
-# ============================================================
-# לא מנחשים RSS יותר! שולפים אותו מאפל לפי ID
-# איך מוצאים ID? הקישור של אפל מסתיים ב- /id1595476982 -> ה-ID הוא 1595476982
-# ============================================================
-PODCASTS_CONFIG = [
-    # נדב פרי - ID ידוע, יישלף מאפל אוטומטית (הוא על Acast, לא Podbean!)
-    {"name": "Nadav_Perry", "apple_id": "1595476982", "known_feed": None},
-    # הליברל - זה היחיד שהיה לך נכון
-    {"name": "HaLiberal", "apple_id": "6797524026", "known_feed": "https://feeds.buzzsprout.com/2178304.rss"},
-    # !!! תחליף את ה-XXXXXXXXXX ב-ID האמיתי מאפל !!!
-    {"name": "Gadi_Taub", "apple_id": "XXXXXXXXXX", "known_feed": None},
-    {"name": "Al_HaMashmaut", "apple_id": "XXXXXXXXXX", "known_feed": None},
-    {"name": "Tzemed_Reim", "apple_id": "XXXXXXXXXX", "known_feed": None},
-]
+RSS_FEEDS = {
+    "Nadav_Perry": "https://anchor.fm/s/10ea64dc0/podcast/rss",
+    "Tzemed_Reim": "https://anchor.fm/s/11479e1e4/podcast/rss",
+    "HaLiberal": "https://anchor.fm/s/1152a1cbc/podcast/rss",
+    "Al_HaMashmaut": "https://feeds.buzzsprout.com/278171.rss",
+    "Gadi_Taub": "https://feeds.captivate.fm/shomersaf/",
+}
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "application/rss+xml, application/xml, text/xml, */*;q=0.8",
 }
 
-def get_feed_from_itunes(apple_id):
-    """שולף feedUrl אמיתי מאפל - לא מנחש"""
-    if not apple_id or "XXX" in str(apple_id):
-        return None
-    try:
-        print(f"  [iTunes] lookup id={apple_id} ...")
-        r = requests.get(f"https://itunes.apple.com/lookup?id={apple_id}&entity=podcast", headers=HEADERS, timeout=20)
-        data = r.json()
-        if data.get("resultCount", 0) > 0:
-            feed_url = data["results"][0].get("feedUrl")
-            print(f"  [iTunes] feedUrl = {feed_url}")
-            return feed_url
-    except Exception as e:
-        print(f"  [iTunes] ERROR: {e}")
-    return None
-
-def build_rss_feeds():
-    """בונה את RSS_FEEDS מתוך ה-IDים - בלי ניחושים"""
-    feeds = {}
-    for p in PODCASTS_CONFIG:
-        if p.get("known_feed"):
-            feeds[p["name"]] = p["known_feed"]
-            print(f"Using known_feed for {p['name']}: {p['known_feed']}")
-        else:
-            url = get_feed_from_itunes(p["apple_id"])
-            if url:
-                feeds[p["name"]] = url
-            else:
-                print(f"SKIP {p['name']} - אין Apple ID אמיתי. תמלא את ה-ID ב-PODCASTS_CONFIG")
-    return feeds
-
-# זה ייבנה אוטומטית בהרצה
-RSS_FEEDS = {}
-
 def sanitize_filename(name: str) -> str:
     cleaned = re.sub(r'[\\/*?:"<>|]', "_", name)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:100] or "episode"
 
-def load_downloaded() -> set:
+def load_downloaded(path=DOWNLOADED_FILE) -> set:
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    if not os.path.exists(DOWNLOADED_FILE):
+    if not os.path.exists(path):
         return set()
-    with open(DOWNLOADED_FILE, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8") as f:
         return {line.strip() for line in f if line.strip()}
 
-def save_downloaded(episode_id: str) -> None:
+def save_downloaded(episode_id: str, path=DOWNLOADED_FILE) -> None:
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    with open(DOWNLOADED_FILE, "a", encoding="utf-8") as f:
+    with open(path, "a", encoding="utf-8") as f:
         f.write(f"{episode_id}\n")
 
 def get_audio_duration(file_path: str) -> float:
@@ -123,7 +81,7 @@ def send_chunk_batch_as_zip(podcast_name: str, episode_title: str, batch_files: 
     email_pass = os.environ.get("EMAIL_PASS")
     email_to = os.environ.get("EMAIL_TO") or email_user
     if not email_user or not email_pass or not email_to:
-        print("Missing email credentials in environment variables.")
+        print("Missing email credentials")
         return False
     safe_pod = sanitize_filename(podcast_name)
     safe_ep = sanitize_filename(episode_title)
@@ -185,7 +143,6 @@ def find_audio_url(entry) -> str:
 
 def fetch_feed_smart(feed_url: str, podcast_name: str):
     try:
-        # תיקון חשוב: allow_redirects=True - זה מה שפתר את ה-301 של Buzzsprout
         resp = requests.get(feed_url, headers=HEADERS, timeout=30, allow_redirects=True)
         print(f"[{podcast_name}] requests status={resp.status_code}, final_url={resp.url}, bytes={len(resp.content)}")
         if resp.status_code == 200 and resp.content:
@@ -206,11 +163,8 @@ def download_file(url: str, dest_path: str) -> bool:
     return os.path.exists(dest_path) and os.path.getsize(dest_path) > 0
 
 def process_rss_feeds() -> None:
-    global RSS_FEEDS
-    RSS_FEEDS = build_rss_feeds()
-    print(f"RSS_FEEDS resolved: {RSS_FEEDS}")
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    downloaded = load_downloaded()
+    downloaded = load_downloaded(DOWNLOADED_FILE)
     for podcast_name, feed_url in RSS_FEEDS.items():
         print(f"--- Fetching RSS for: {podcast_name} ---")
         try:
@@ -251,9 +205,9 @@ def process_rss_feeds() -> None:
                             if not sent:
                                 success_all = False
                         if success_all:
-                            save_downloaded(episode_id)
+                            save_downloaded(episode_id, DOWNLOADED_FILE)
                             downloaded.add(episode_id)
-                            print(f"Successfully processed and sent RSS episode: {episode_title}")
+                            print(f"Successfully processed RSS: {episode_title}")
                 finally:
                     cleanup_temp_files(raw_audio, chunks, chunks_folder)
         except Exception as e:
