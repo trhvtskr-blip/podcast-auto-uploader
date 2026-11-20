@@ -27,3 +27,6 @@ rss:Al_HaMashmaut:Buzzsprout-20053720
 rss:Al_HaMashmaut:Buzzsprout-20039761
 rss:Al_HaMashmaut:Buzzsprout-20032877
 rss:Gadi_Taub:629878e2-d387-4e13-a8b8-ccbb406ce5c7
+629878e2-d387-4e13-a8b8-ccbb406ce5c7
+Buzzsprout-20152791
+Buzzsprout-20032877
