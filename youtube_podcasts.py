@@ -22,7 +22,9 @@ CHUNK_DURATION = 255
 MAX_PARTS_PER_ZIP = 5
 
 def sanitize_filename(name):
-    name = re.sub(r'[\\/*?:"<>|]', "", name)
+    if not name:
+        name = "episode"
+    name = re.sub(r'[\\/*?:"<>|]', "", str(name))
     name = name.strip()
     return name[:150] if name else "episode"
 
@@ -85,9 +87,14 @@ def send_chunk_batch_as_zip(zip_path, podcast_name, episode_title, batch_num, to
     print(f"Sent batch {batch_num}/{total_batches} for {episode_title}")
 
 def download_and_send_youtube(entry, podcast_name):
-    video_url = entry.get("webpage_url") or entry.get("url")
-    title = entry.get("title", "Unknown")
     video_id = entry.get("id", "")
+    # בונה קישור מה-ID - תמיד עובד, גם אם webpage_url ריק
+    video_url = entry.get("webpage_url") or entry.get("url")
+    if not video_url or video_url == video_id:
+        video_url = f"https://www.youtube.com/watch?v={video_id}"
+    title = entry.get("title")
+    if not title:
+        title = f"HaKabranit - {video_id}"
     print(f"Found new YouTube episode: {title}")
     safe_title = sanitize_filename(title)
     os.makedirs(BASE_DIR, exist_ok=True)
@@ -141,9 +148,9 @@ def download_and_send_youtube(entry, podcast_name):
 def process_podcast(podcast):
     print(f"--- Fetching YouTube playlist for: {podcast['name']} ---")
     downloaded = load_downloaded()
+    # בלי extract_flat - ככה מקבלים גם את השם של הפרק
     ydl_opts_list = {
         'quiet': True,
-        'extract_flat': True,
         'skip_download': True,
         'extractor_args': {
             'youtube': {
@@ -154,7 +161,10 @@ def process_podcast(podcast):
     with yt_dlp.YoutubeDL(ydl_opts_list) as ydl:
         info = ydl.extract_info(podcast["playlist_url"], download=False)
     entries = info.get("entries", []) if info else []
+    print(f"Found {len(entries)} videos in playlist")
     for entry in reversed(entries):
+        if not entry:
+            continue
         vid = entry.get("id", "")
         if vid in downloaded:
             continue
