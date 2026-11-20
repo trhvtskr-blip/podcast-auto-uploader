@@ -1,88 +1,197 @@
-import os,re,zipfile,smtplib,subprocess,json
-from email.message import EmailMessage
-OUTPUT_DIR="podcasts"
-DOWNLOADED_FILE=os.path.join(OUTPUT_DIR,"downloaded_youtube.txt")
-CHUNK_SECONDS=255;OVERLAP_SECONDS=1;BATCH_SIZE=5
-YOUTUBE_FEEDS={"HaKabranit":"https://www.youtube.com/playlist?list=PLcv3NFnLaZVasCHfk6TUJ57_RM_BnlPHB"}
-def sanitize_filename(n):
-    c=re.sub(r'[\\/*?:"<>|]',"_",n);c=re.sub(r"\s+"," ",c).strip();return c[:100] or "episode"
-def load_downloaded(p=DOWNLOADED_FILE):
-    os.makedirs(OUTPUT_DIR,exist_ok=True)
-    if not os.path.exists(p): return set()
-    return {l.strip() for l in open(p,encoding="utf-8") if l.strip()}
-def save_downloaded(e,p=DOWNLOADED_FILE):
-    os.makedirs(OUTPUT_DIR,exist_ok=True)
-    open(p,"a",encoding="utf-8").write(f"{e}\n")
-def get_audio_duration(fp):
-    r=subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",fp],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-    if r.returncode!=0: return 0.0
-    try: return float(r.stdout.strip())
-    except: return 0.0
-def split_audio(inp,folder,pod,ep):
-    os.makedirs(folder,exist_ok=True);dur=get_audio_duration(inp)
-    if dur<=0: return []
-    step=max(1,CHUNK_SECONDS-OVERLAP_SECONDS);chunks=[];start=0.0;num=1
-    sp=sanitize_filename(pod);se=sanitize_filename(ep)
-    while start<dur:
-        out=os.path.join(folder,f"{sp} - {se} - part_{num:02d}.mp3")
-        r=subprocess.run(["ffmpeg","-y","-ss",f"{start:.2f}","-t",f"{CHUNK_SECONDS:.2f}","-i",inp,"-c:a","libmp3lame","-b:a","128k",out],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        if r.returncode==0 and os.path.exists(out) and os.path.getsize(out)>0: chunks.append(out)
-        start+=step;num+=1
-    return chunks
-def send_chunk_batch_as_zip(pod,ep,files,idx,total):
-    user=os.environ.get("EMAIL_USER");pwd=os.environ.get("EMAIL_PASS");to=os.environ.get("EMAIL_TO") or user
-    if not user or not pwd or not to: print("Missing email credentials");return False
-    sp=sanitize_filename(pod);se=sanitize_filename(ep);zp=os.path.join(OUTPUT_DIR,f"{sp} - {se} - batch_{idx}_of_{total}.zip")
-    try:
-        with zipfile.ZipFile(zp,"w",zipfile.ZIP_DEFLATED) as zf:
-            for f in files: zf.write(f,arcname=os.path.basename(f))
-        msg=EmailMessage();msg["Subject"]=f"[{pod}] {ep} (Part {idx}/{total})";msg["From"]=user;msg["To"]=to;msg.set_content(f"Podcast: {pod}\nEpisode: {ep}\nBatch: {idx} of {total}")
-        with open(zp,"rb") as f: msg.add_attachment(f.read(),maintype="application",subtype="zip",filename=os.path.basename(zp))
-        with smtplib.SMTP(os.environ.get("SMTP_SERVER","smtp.gmail.com"),int(os.environ.get("SMTP_PORT","587"))) as s:
-            s.starttls();s.login(user,pwd);s.send_message(msg)
-        print(f"Sent batch {idx}/{total} for {pod} - {ep}");return True
-    except Exception as e: print(f"Failed sending batch {idx}/{total}: {e}");return False
-    finally:
-        if os.path.exists(zp):
-            try: os.remove(zp)
-            except: pass
-def cleanup_temp_files(audio,chunks,folder):
-    for p in chunks:
-        if os.path.exists(p):
-            try: os.remove(p)
-            except: pass
-    try: os.rmdir(folder)
-    except: pass
-    if audio and os.path.exists(audio):
-        try: os.remove(audio)
-        except: pass
-def process_youtube_feeds():
-    os.makedirs(OUTPUT_DIR,exist_ok=True)
+import os
+import re
+import subprocess
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.base import MIMEBase
+from email import encoders
+import yt_dlp
+
+# --- הגדרות ---
+PODCASTS = [
+    {
+        "name": "HaKabranit",
+        "playlist_url": "https://www.youtube.com/playlist?list=PL8i7H5M1Zq2VqX8tYjK9QZ1ZQZ1ZQZ1ZQ",
+        # שים כאן את הקישור האמיתי לפלייליסט של הקברניט
+        "email": os.environ.get("TO_EMAIL"),
+    }
+]
+
+BASE_DIR = "podcasts"
+DOWNLOADED_FILE = os.path.join(BASE_DIR, "downloaded_youtube.txt")
+CHUNK_DURATION = 255  # שניות - בדיוק כמו ב-main.py
+MAX_PARTS_PER_ZIP = 5
+
+# --- אותן פונקציות בדיוק כמו ב-main.py ---
+
+def sanitize_filename(name):
+    name = re.sub(r'[\\/*?:"<>|]', "", name)
+    name = name.strip()
+    return name[:150] if name else "episode"
+
+def load_downloaded():
     if not os.path.exists(DOWNLOADED_FILE):
-        open(DOWNLOADED_FILE,"w",encoding="utf-8").close()
-    if not YOUTUBE_FEEDS: print("No YouTube feeds configured. Skipping YouTube step.");return
-    downloaded=load_downloaded()
-    for pod,url in YOUTUBE_FEEDS.items():
-        print(f"--- Fetching YouTube playlist for: {pod} ---")
+        return set()
+    with open(DOWNLOADED_FILE, "r", encoding="utf-8") as f:
+        return set(line.strip() for line in f if line.strip())
+
+def save_downloaded(url):
+    os.makedirs(BASE_DIR, exist_ok=True)
+    with open(DOWNLOADED_FILE, "a", encoding="utf-8") as f:
+        f.write(url + "\n")
+
+def split_audio(input_file, output_prefix, chunk_duration=CHUNK_DURATION):
+    # בודק אורך
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", input_file],
+        capture_output=True, text=True
+    )
+    try:
+        total = float(result.stdout.strip())
+    except:
+        total = 0
+
+    if total <= chunk_duration:
+        return [input_file]
+
+    parts = []
+    start = 0
+    idx = 1
+    while start < total:
+        out = f"{output_prefix}_part{idx}.mp3"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", str(start), "-t", str(chunk_duration),
+             "-i", input_file, "-codec:a", "libmp3lame", "-q:a", "2", out],
+            capture_output=True
+        )
+        if os.path.exists(out):
+            parts.append(out)
+        start += chunk_duration
+        idx += 1
+    return parts
+
+def send_chunk_batch_as_zip(zip_path, podcast_name, episode_title, batch_num, total_batches):
+    sender = os.environ.get("FROM_EMAIL")
+    password = os.environ.get("EMAIL_PASSWORD")
+    receiver = os.environ.get("TO_EMAIL")
+
+    msg = MIMEMultipart()
+    msg["From"] = sender
+    msg["To"] = receiver
+    msg["Subject"] = f"[{podcast_name}] {episode_title} - Part {batch_num}/{total_batches}"
+
+    with open(zip_path, "rb") as f:
+        part = MIMEBase("application", "zip")
+        part.set_payload(f.read())
+    encoders.encode_base64(part)
+    part.add_header("Content-Disposition", f'attachment; filename="{os.path.basename(zip_path)}"')
+    msg.attach(part)
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+        server.login(sender, password)
+        server.send_message(msg)
+    print(f"Sent batch {batch_num}/{total_batches} for {episode_title}")
+
+def download_and_send_youtube(entry, podcast_name):
+    video_url = entry.get("webpage_url") or entry.get("url")
+    title = entry.get("title", "Unknown")
+    video_id = entry.get("id", "")
+    print(f"Found new YouTube episode: {title}")
+
+    safe_title = sanitize_filename(title)
+    os.makedirs(BASE_DIR, exist_ok=True)
+    base_path = os.path.join(BASE_DIR, safe_title)
+    output_template = base_path + ".%(ext)s"
+
+    # --- זה התיקון ל-429 ו-403 ---
+    ydl_opts = {
+        'format': 'bestaudio/best',
+        'outtmpl': output_template,
+        'quiet': False,
+        'no_warnings': False,
+        'js_runtimes': {'node': {}, 'deno': {}},
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['android', 'ios'],
+                'player_skip': ['webpage', 'configs'],
+            }
+        },
+        'postprocessors': [{
+            'key': 'FFmpegExtractAudio',
+            'preferredcodec': 'mp3',
+            'preferredquality': '192',
+        }],
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([video_url])
+    except Exception as e:
+        print(f"[YouTube download failed] {title}: {e}")
+        return False
+
+    mp3_file = base_path + ".mp3"
+    if not os.path.exists(mp3_file):
+        print(f"MP3 not found for {title}")
+        return False
+
+    # חיתוך ל-255 שניות - בדיוק כמו RSS
+    parts = split_audio(mp3_file, base_path)
+    print(f"Split into {len(parts)} parts")
+
+    # אריזה ל-ZIP של 5 בכל פעם - בדיוק כמו RSS
+    batches = [parts[i:i + MAX_PARTS_PER_ZIP] for i in range(0, len(parts), MAX_PARTS_PER_ZIP)]
+    for i, batch in enumerate(batches, start=1):
+        zip_path = f"{base_path}_batch{i}.zip"
+        subprocess.run(["zip", "-j", zip_path] + batch, capture_output=True)
+        send_chunk_batch_as_zip(zip_path, podcast_name, title, i, len(batches))
+        os.remove(zip_path)
+
+    # ניקוי
+    for p in parts:
+        if os.path.exists(p) and p != mp3_file:
+            os.remove(p)
+    if os.path.exists(mp3_file):
+        os.remove(mp3_file)
+
+    save_downloaded(video_id if video_id else video_url)
+    print(f"Successfully processed YouTube: {title}")
+    return True
+
+def process_podcast(podcast):
+    print(f"--- Fetching YouTube playlist for: {podcast['name']} ---")
+    downloaded = load_downloaded()
+
+    ydl_opts_list = {
+        'quiet': True,
+        'extract_flat': True,
+        'skip_download': True,
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['android', 'ios'],
+            }
+        },
+    }
+
+    with yt_dlp.YoutubeDL(ydl_opts_list) as ydl:
+        info = ydl.extract_info(podcast["playlist_url"], download=False)
+
+    entries = info.get("entries", []) if info else []
+    # מהחדש לישן - לוקחים רק את החדש ביותר שלא נשלח
+    for entry in reversed(entries):
+        vid = entry.get("id", "")
+        if vid in downloaded:
+            continue
+        success = download_and_send_youtube(entry, podcast["name"])
+        if success:
+            break  # שולח רק אחד בכל ריצה כדי לא להעמיס
+        else:
+            break
+
+if __name__ == "__main__":
+    for p in PODCASTS:
         try:
-            r=subprocess.run(["yt-dlp","--flat-playlist","--playlist-reverse","--playlist-end","2","-J",url],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=60)
-            if r.returncode!=0: print(f"[YouTube skipped/blocked] {pod}: {r.stderr.strip()[:500]}");continue
-            entries=json.loads(r.stdout).get("entries") or []
-            for entry in entries[:2]:
-                vid=entry.get("id")
-                if not vid: continue
-                eid=f"yt:{vid}";title=entry.get("title") or f"YouTube_{vid}"
-                if eid in downloaded: print(f"Already downloaded: {title}");continue
-                print(f"Found new YouTube episode: {title}");safe=sanitize_filename(title);base=os.path.join(OUTPUT_DIR,f"{pod} - {safe}");exp=f"{base}.mp3";watch=entry.get("url") or f"https://www.youtube.com/watch?v={vid}";folder=os.path.join(OUTPUT_DIR,safe);chunks=[]
-                try:
-                    dl=subprocess.run(["yt-dlp","-x","--audio-format","mp3","--audio-quality","128K","-o",f"{base}.%(ext)s",watch],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=240)
-                    if dl.returncode!=0 or not os.path.exists(exp): print(f"[YouTube download failed] {title}: {dl.stderr.strip()[:500]}");continue
-                    chunks=split_audio(exp,folder,pod,title)
-                    if chunks:
-                        batches=[chunks[i:i+BATCH_SIZE] for i in range(0,len(chunks),BATCH_SIZE)];ok=True
-                        for idx,b in enumerate(batches,1):
-                            if not send_chunk_batch_as_zip(pod,title,b,idx,len(batches)): ok=False
-                        if ok: save_downloaded(eid);downloaded.add(eid);print(f"Successfully processed YouTube: {title}")
-                finally: cleanup_temp_files(exp,chunks,folder)
-        except Exception as e: print(f"[YouTube error isolated] {pod}: {e}")
-if __name__=="__main__": process_youtube_feeds()
+            process_podcast(p)
+        except Exception as e:
+            print(f"Error in {p['name']}: {e}")
