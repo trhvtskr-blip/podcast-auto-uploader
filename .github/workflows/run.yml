@@ -19,11 +19,9 @@ jobs:
       - run: pip install feedparser requests
       - name: Run main.py
         env:
-          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
-          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
-          EMAIL_USER: ${{ secrets.FROM_EMAIL }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASSWORD }}
         run: python3 main.py
       - name: Commit RSS history
         run: |
@@ -53,11 +51,9 @@ jobs:
       - run: python -m pip install --upgrade yt-dlp
       - name: Run YouTube podcasts
         env:
-          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
-          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
-          EMAIL_USER: ${{ secrets.FROM_EMAIL }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASSWORD }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python3 youtube_podcasts.py
       - name: Commit YouTube history
