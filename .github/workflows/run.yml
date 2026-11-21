@@ -22,6 +22,8 @@ jobs:
           FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          EMAIL_USER: ${{ secrets.FROM_EMAIL }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASSWORD }}
         run: python3 main.py
       - name: Commit RSS history
         run: |
@@ -54,6 +56,9 @@ jobs:
           FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          EMAIL_USER: ${{ secrets.FROM_EMAIL }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASSWORD }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python3 youtube_podcasts.py
       - name: Commit YouTube history
         run: |
