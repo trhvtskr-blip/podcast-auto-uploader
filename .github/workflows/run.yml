@@ -2,6 +2,7 @@ name: Podcast Auto Uploader
 
 on:
   schedule:
+    - cron: '0 5 * * *'
     - cron: '0 12 * * *'
     - cron: '0 19 * * *'
   workflow_dispatch:
@@ -22,6 +23,7 @@ jobs:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          EMAIL_TO: ${{ secrets.TO_EMAIL }}
         run: python3 main.py
       - name: Commit RSS history
         run: |
@@ -54,6 +56,7 @@ jobs:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          EMAIL_TO: ${{ secrets.TO_EMAIL }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python3 youtube_podcasts.py
       - name: Commit YouTube history
