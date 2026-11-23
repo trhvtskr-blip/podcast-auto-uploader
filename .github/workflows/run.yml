@@ -7,63 +7,96 @@ on:
     - cron: '0 19 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   rss-job:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
-      - run: python -m pip install --upgrade pip
-      - run: pip install feedparser requests
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install feedparser requests
+
       - name: Run main.py
         env:
+          PYTHONUNBUFFERED: "1"
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
           EMAIL_TO: ${{ secrets.TO_EMAIL }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
         run: python3 main.py
+
       - name: Commit RSS history
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
+          git pull --rebase || true
           git add podcasts/downloaded.txt || true
-          git commit -m "Update RSS history" || echo "No changes"
-          git push || echo "Push skipped"
+          if ! git diff --cached --quiet; then
+            git commit -m "Update RSS history"
+            git push
+          else
+            echo "No changes"
+          fi
 
   youtube-job:
-    needs: rss-job
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - name: Install Deno
         run: |
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> $GITHUB_PATH
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install --upgrade yt-dlp
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade yt-dlp
+
       - name: Run YouTube podcasts
         env:
+          PYTHONUNBUFFERED: "1"
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
           EMAIL_TO: ${{ secrets.TO_EMAIL }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python3 youtube_podcasts.py
+
       - name: Commit YouTube history
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add podcasts/downloaded_youtube.txt || true
-          git commit -m "Update YouTube history" || echo "No changes"
           git pull --rebase || true
-          git push || echo "Push skipped"
+          git add podcasts/downloaded_youtube.txt || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Update YouTube history"
+            git push
+          else
+            echo "No changes"
+          fi
