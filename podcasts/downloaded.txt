@@ -44,3 +44,5 @@ rss:Ori_Melamed:3bf45990-c258-401f-949d-5865ce366b8e
 rss:Ori_Melamed:bc85463e-3bb6-4c3c-b442-d89e7308d125
 rss:Al_HaMashmaut:Buzzsprout-20078111
 rss:Gadi_Taub:4f8b4fbb-d13c-4f62-bb49-acefb3af9a4a
+rss:Al_HaMashmaut:Buzzsprout-20173568
+rss:Ori_Melamed:4cf7f17d-ab84-4c79-9c86-f51a23c066d9
