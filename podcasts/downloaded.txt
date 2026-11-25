@@ -50,3 +50,5 @@ rss:Gadi_Taub:5837745f-163d-458e-8ed9-23ed0b391f97
 rss:Al_HaMashmaut:Buzzsprout-20091917
 rss:HaKarnaf:d6a5f982-e849-11f1-bc98-9b976c0b09ec
 rss:HaKarnaf:383ec14c-e7a0-11f1-8982-7be963f2fb75
+rss:Kampainla:1caf94ec-e57a-416f-bb27-35ed48d75343
+rss:Kampainla:f67ad29c-4e34-4ee3-9bb0-de52c8e0c078
