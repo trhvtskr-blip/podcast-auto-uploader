@@ -52,3 +52,5 @@ rss:HaKarnaf:d6a5f982-e849-11f1-bc98-9b976c0b09ec
 rss:HaKarnaf:383ec14c-e7a0-11f1-8982-7be963f2fb75
 rss:Kampainla:1caf94ec-e57a-416f-bb27-35ed48d75343
 rss:Kampainla:f67ad29c-4e34-4ee3-9bb0-de52c8e0c078
+rss:Limin_Shor:73dff19d-841e-4441-bf74-ea01c9b6e8fc
+rss:Limin_Shor:6e40df75-41b5-43b9-bd49-d5c49be0b56d
