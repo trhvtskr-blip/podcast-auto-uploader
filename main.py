@@ -26,6 +26,7 @@ RSS_FEEDS = {
     "Ori_Melamed": "https://anchor.fm/s/f5b254a8/podcast/rss",
     "HaKarnaf": "https://feeds.megaphone.fm/POLTD2316968013",
     "Kampainla": "https://anchor.fm/s/10b844890/podcast/rss",
+    "Limin_Shor": "https://anchor.fm/s/11846571c/podcast/rss",
 }
 
 HEADERS = {
