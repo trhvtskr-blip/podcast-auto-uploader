@@ -27,6 +27,7 @@ RSS_FEEDS = {
     "HaKarnaf": "https://feeds.megaphone.fm/POLTD2316968013",
     "Kampainla": "https://anchor.fm/s/10b844890/podcast/rss",
     "Limin_Shor": "https://anchor.fm/s/11846571c/podcast/rss",
+    "Besalon_Shel_Sharon": "https://feed.podbean.com/sharongaloffice/feed.xml",
 }
 
 HEADERS = {
