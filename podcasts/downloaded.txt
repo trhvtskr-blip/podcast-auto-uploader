@@ -59,3 +59,5 @@ rss:Nadav_Perry:7325fecd-71c1-4ad0-8569-1bb90c494c42
 rss:Limin_Shor:00c43ffd-88a0-4e41-8ff6-cdd757ef2bfc
 rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/34c42cfa-56f0-321a-92ce-bc0b001691a5
 rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/73405aed-f78e-3643-90fa-4b9b39396792
+rss:Al_HaMashmaut:Buzzsprout-20092022
+rss:Ori_Melamed:cd12778b-4852-461f-909c-19e577368eb7
