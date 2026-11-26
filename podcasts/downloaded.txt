@@ -55,3 +55,7 @@ rss:Kampainla:f67ad29c-4e34-4ee3-9bb0-de52c8e0c078
 rss:Limin_Shor:73dff19d-841e-4441-bf74-ea01c9b6e8fc
 rss:Limin_Shor:6e40df75-41b5-43b9-bd49-d5c49be0b56d
 rss:HaKarnaf:80ab30e2-e916-11f1-a285-6f7956b9b898
+rss:Nadav_Perry:7325fecd-71c1-4ad0-8569-1bb90c494c42
+rss:Limin_Shor:00c43ffd-88a0-4e41-8ff6-cdd757ef2bfc
+rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/34c42cfa-56f0-321a-92ce-bc0b001691a5
+rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/73405aed-f78e-3643-90fa-4b9b39396792
