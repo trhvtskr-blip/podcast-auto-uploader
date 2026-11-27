@@ -61,3 +61,4 @@ rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/34c42cfa-56f0-321a-92ce-bc0b
 rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/73405aed-f78e-3643-90fa-4b9b39396792
 rss:Al_HaMashmaut:Buzzsprout-20092022
 rss:Ori_Melamed:cd12778b-4852-461f-909c-19e577368eb7
+rss:Gadi_Taub:a992ecbf-533c-4dd5-94fc-fe8e16f291fd
