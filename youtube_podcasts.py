@@ -29,6 +29,10 @@ AUDIO_BITRATE = "128k"
 MAX_LATEST_EPISODES = 2
 
 
+def log(msg: str) -> None:
+  print(msg, flush=True)
+
+
 def sanitize_filename(name: str) -> str:
   if not name:
     return "episode"
@@ -105,6 +109,7 @@ def split_audio_to_chunks(
   if duration <= 0:
     return []
 
+  log(f"Audio duration: {duration:.1f}s -> splitting into {CHUNK_SECONDS}s chunks")
   step = max(1, CHUNK_SECONDS - OVERLAP_SECONDS)
   chunks = []
   start = 0.0
@@ -145,6 +150,7 @@ def split_audio_to_chunks(
     start += step
     part_num += 1
 
+  log(f"Created {len(chunks)} MP3 chunks")
   return chunks
 
 
@@ -178,7 +184,7 @@ def create_grouped_zips(
         zf.write(src_file, arcname=arcname)
 
     size_mb = os.path.getsize(zip_path) / (1024 * 1024)
-    print(
+    log(
         f"Created ZIP ({len(group_files)} files, {size_mb:.2f} MB):"
         f" {os.path.basename(zip_path)}"
     )
@@ -209,7 +215,7 @@ def send_zip_email(
   )
 
   if not sender or not password or not receiver:
-    print("Missing email credentials/recipient in environment variables.")
+    log("Missing email credentials/recipient in environment variables.")
     return False
 
   size_mb = os.path.getsize(zip_path) / (1024 * 1024)
@@ -242,10 +248,10 @@ def send_zip_email(
       server.starttls()
       server.login(sender, password)
       server.send_message(msg)
-    print(f"Sent email ({group_idx}/{total_groups}) for {episode_title}")
+    log(f"Sent email ({group_idx}/{total_groups}) for {episode_title}")
     return True
   except Exception as e:
-    print(f"Failed sending email ({group_idx}/{total_groups}): {e}")
+    log(f"Failed sending email ({group_idx}/{total_groups}): {e}")
     return False
 
 
@@ -288,13 +294,26 @@ def download_youtube_audio(video_url: str, base_path: str) -> str | None:
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
       ydl.download([video_url])
   except Exception as e:
-    print(f"[YouTube download failed] {video_url}: {e}")
+    log(f"[YouTube download failed] {video_url}: {e}")
     return None
 
   mp3_file = base_path + ".mp3"
   if os.path.exists(mp3_file) and os.path.getsize(mp3_file) > 0:
+    log(f"MP3 ready: {os.path.basename(mp3_file)}")
     return mp3_file
   return None
+
+
+def is_usable_entry(entry: dict) -> bool:
+  if not isinstance(entry, dict):
+    return False
+  vid = str(entry.get("id") or "").strip()
+  if not vid:
+    return False
+  title = str(entry.get("title") or "").strip().lower()
+  if title in {"[private video]", "[deleted video]"}:
+    return False
+  return True
 
 
 def download_and_send_youtube(
@@ -302,11 +321,11 @@ def download_and_send_youtube(
 ) -> bool:
   video_id = entry.get("id", "")
   video_url = entry.get("webpage_url") or entry.get("url")
-  if not video_url or video_url == video_id:
+  if not video_url or video_url == video_id or not str(video_url).startswith("http"):
     video_url = f"https://www.youtube.com/watch?v={video_id}"
 
   title = entry.get("title") or f"{podcast_name} - {video_id}"
-  print(f"New YouTube episode found, downloading: {title}")
+  log(f"Downloading episode: {title} ({video_url})")
 
   safe_pod = sanitize_filename(podcast_name)
   safe_title = sanitize_filename(title)
@@ -318,12 +337,12 @@ def download_and_send_youtube(
   try:
     raw_audio = download_youtube_audio(video_url, base_path)
     if not raw_audio:
-      print(f"MP3 not created for {title}")
+      log(f"MP3 not created for {title}")
       return False
 
     chunks = split_audio_to_chunks(raw_audio, work_dir, podcast_name, title)
     if not chunks:
-      print(f"No chunks created for {title}")
+      log(f"No chunks created for {title}")
       return False
 
     zip_paths = create_grouped_zips(chunks, work_dir, podcast_name, title)
@@ -337,7 +356,7 @@ def download_and_send_youtube(
         all_sent = False
 
     if all_sent:
-      print(f"Successfully sent all ZIP batches for YouTube: {title}")
+      log(f"Successfully sent all ZIP batches for YouTube: {title}")
       return True
     return False
   finally:
@@ -346,24 +365,32 @@ def download_and_send_youtube(
 
 def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   pod_name = podcast["name"]
-  print(f"--- Fetching YouTube playlist for: {pod_name} ---")
+  log(f"--- Fetching YouTube playlist for: {pod_name} ---")
 
   ydl_opts_list = get_base_ydl_opts(quiet=True, skip_download=True)
+  ydl_opts_list["extract_flat"] = "in_playlist"
+
   with yt_dlp.YoutubeDL(ydl_opts_list) as ydl:
     info = ydl.extract_info(podcast["playlist_url"], download=False)
 
-  entries = [e for e in ((info or {}).get("entries") or []) if e]
-  print(f"Found {len(entries)} videos in playlist")
+  raw_entries = (info or {}).get("entries") or []
+  usable_entries = [e for e in raw_entries if is_usable_entry(e)]
+  log(
+      f"Found {len(usable_entries)} usable videos out of {len(raw_entries)}"
+      " playlist items"
+  )
 
-  latest_entries = list(reversed(entries))[:MAX_LATEST_EPISODES]
+  latest_entries = list(reversed(usable_entries))[:MAX_LATEST_EPISODES]
+  log(f"Checking up to {len(latest_entries)} latest usable episodes")
 
   for entry in latest_entries:
     vid = entry.get("id", "")
     url = entry.get("webpage_url") or entry.get("url") or vid
     eid = f"yt:{pod_name}:{vid or url}"
+    ep_label = entry.get("title") or vid
 
     if eid in downloaded or vid in downloaded or url in downloaded:
-      print(f"Already downloaded & sent, skipping: {entry.get('title') or vid}")
+      log(f"Already downloaded & sent, skipping: {ep_label}")
       continue
 
     if download_and_send_youtube(
@@ -382,6 +409,6 @@ if __name__ == "__main__":
       try:
         process_podcast(p, downloaded_history)
       except Exception as e:
-        print(f"Error in {p['name']}: {e}")
+        log(f"Error in {p['name']}: {e}")
   finally:
     cleanup_cookies_file()
