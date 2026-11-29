@@ -19,6 +19,7 @@ PODCASTS = [
 
 BASE_DIR = "podcasts"
 DOWNLOADED_FILE = os.path.join(BASE_DIR, "downloaded_youtube.txt")
+COOKIES_FILE = "cookies.txt"
 
 # 4:15 דקות = 255 שניות, עם חפיפה של 1 שנייה בין חלק לחלק
 CHUNK_SECONDS = 255
@@ -48,6 +49,26 @@ def save_downloaded(entry_id: str, path: str = DOWNLOADED_FILE) -> None:
   os.makedirs(BASE_DIR, exist_ok=True)
   with open(path, "a", encoding="utf-8") as f:
     f.write(f"{entry_id}\n")
+
+
+def cleanup_cookies_file(path: str = COOKIES_FILE) -> None:
+  if path and os.path.exists(path):
+    try:
+      os.remove(path)
+    except OSError:
+      pass
+
+
+def get_base_ydl_opts(quiet: bool = False, skip_download: bool = False) -> dict:
+  opts = {
+      "quiet": quiet,
+      "no_warnings": quiet,
+      "skip_download": skip_download,
+      "js_runtimes": {"node": {}, "deno": {}},
+  }
+  if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
+    opts["cookiefile"] = COOKIES_FILE
+  return opts
 
 
 def get_audio_duration(filepath: str) -> float:
@@ -252,24 +273,16 @@ def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
 
 def download_youtube_audio(video_url: str, base_path: str) -> str | None:
   output_template = base_path + ".%(ext)s"
-  ydl_opts = {
+  ydl_opts = get_base_ydl_opts(quiet=False, skip_download=False)
+  ydl_opts.update({
       "format": "bestaudio/best",
       "outtmpl": output_template,
-      "quiet": False,
-      "no_warnings": False,
-      "js_runtimes": {"node": {}, "deno": {}},
-      "extractor_args": {
-          "youtube": {
-              "player_client": ["android", "ios"],
-              "player_skip": ["webpage", "configs"],
-          }
-      },
       "postprocessors": [{
           "key": "FFmpegExtractAudio",
           "preferredcodec": "mp3",
           "preferredquality": "128",
       }],
-  }
+  })
   try:
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
       ydl.download([video_url])
@@ -334,22 +347,13 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   pod_name = podcast["name"]
   print(f"--- Fetching YouTube playlist for: {pod_name} ---")
 
-  ydl_opts_list = {
-      "quiet": True,
-      "skip_download": True,
-      "extractor_args": {
-          "youtube": {
-              "player_client": ["android", "ios"],
-          }
-      },
-  }
+  ydl_opts_list = get_base_ydl_opts(quiet=True, skip_download=True)
   with yt_dlp.YoutubeDL(ydl_opts_list) as ydl:
     info = ydl.extract_info(podcast["playlist_url"], download=False)
 
   entries = [e for e in (info.get("entries") or []) if e]
   print(f"Found {len(entries)} videos in playlist")
 
-  # בודק עד שני פרקים אחרונים ברשימה (מהסוף להתחלה או כפי שמופיעים בפלייליסט)
   latest_entries = list(reversed(entries))[:MAX_LATEST_EPISODES]
 
   for entry in latest_entries:
@@ -372,8 +376,11 @@ if __name__ == "__main__":
   os.makedirs(BASE_DIR, exist_ok=True)
   downloaded_history = load_downloaded()
 
-  for p in PODCASTS:
-    try:
-      process_podcast(p, downloaded_history)
-    except Exception as e:
-      print(f"Error in {p['name']}: {e}")
+  try:
+    for p in PODCASTS:
+      try:
+        process_podcast(p, downloaded_history)
+      except Exception as e:
+        print(f"Error in {p['name']}: {e}")
+  finally:
+    cleanup_cookies_file()
