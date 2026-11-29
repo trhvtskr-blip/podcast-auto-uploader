@@ -1,4 +1,5 @@
-Name: Podcast Auto Uploader
+name: Podcast Auto Uploader
+
 
 on:
   schedule:
