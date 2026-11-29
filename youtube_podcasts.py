@@ -275,7 +275,7 @@ def download_youtube_audio(video_url: str, base_path: str) -> str | None:
   output_template = base_path + ".%(ext)s"
   ydl_opts = get_base_ydl_opts(quiet=False, skip_download=False)
   ydl_opts.update({
-      "format": "bestaudio/best",
+      "format": "bestaudio*/best/best",
       "outtmpl": output_template,
       "postprocessors": [{
           "key": "FFmpegExtractAudio",
