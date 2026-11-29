@@ -65,6 +65,7 @@ def get_base_ydl_opts(quiet: bool = False, skip_download: bool = False) -> dict:
       "no_warnings": quiet,
       "skip_download": skip_download,
       "js_runtimes": {"node": {}, "deno": {}},
+      "remote_components": ["ejs:github"],
   }
   if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
     opts["cookiefile"] = COOKIES_FILE
@@ -275,7 +276,6 @@ def download_youtube_audio(video_url: str, base_path: str) -> str | None:
   output_template = base_path + ".%(ext)s"
   ydl_opts = get_base_ydl_opts(quiet=False, skip_download=False)
   ydl_opts.update({
-      "format": "bestaudio*/best/best",
       "outtmpl": output_template,
       "postprocessors": [{
           "key": "FFmpegExtractAudio",
