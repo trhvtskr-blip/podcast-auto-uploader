@@ -9,9 +9,9 @@ import yt_dlp
 # --- הגדרות ---
 PODCASTS = [
     {
-        "name": "HaKabranit",
+        "name": "PodcastYT",
         "playlist_url": (
-            "https://youtube.com/playlist?list=PLcv3NFnLaZVasCHfk6TUJ57_RM_BnlPHB&si=atO1B8vlmGIwfH93"
+            "https://youtube.com/playlist?list=PL8E54R76rowD5cIoqoV7D3_8_YnGW4gT4&si=eJW3sF45bOuXUMTC"
         ),
         "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
     }
@@ -64,6 +64,7 @@ def get_base_ydl_opts(quiet: bool = False, skip_download: bool = False) -> dict:
       "quiet": quiet,
       "no_warnings": quiet,
       "skip_download": skip_download,
+      "ignoreerrors": True,
       "js_runtimes": {"node": {}, "deno": {}},
       "remote_components": ["ejs:github"],
   }
@@ -351,7 +352,7 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   with yt_dlp.YoutubeDL(ydl_opts_list) as ydl:
     info = ydl.extract_info(podcast["playlist_url"], download=False)
 
-  entries = [e for e in (info.get("entries") or []) if e]
+  entries = [e for e in ((info or {}).get("entries") or []) if e]
   print(f"Found {len(entries)} videos in playlist")
 
   latest_entries = list(reversed(entries))[:MAX_LATEST_EPISODES]
