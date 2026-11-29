@@ -9,9 +9,9 @@ import yt_dlp
 # --- הגדרות ---
 PODCASTS = [
     {
-        "name": "PodcastYT",
-        "playlist_url": (
-            "https://youtube.com/playlist?list=PL8E54R76rowD5cIoqoV7D3_8_YnGW4gT4&si=eJW3sF45bOuXUMTC"
+        "name": "AmitSegal",
+        "channel_url": (
+            "https://youtube.com/@amitsegalnews?si=L577Jv-q7JYjYbsu"
         ),
         "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
     }
@@ -75,6 +75,19 @@ def get_base_ydl_opts(quiet: bool = False, skip_download: bool = False) -> dict:
   if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
     opts["cookiefile"] = COOKIES_FILE
   return opts
+
+
+def normalize_source_url(url: str, is_channel: bool = False) -> str:
+  clean_url = (url or "").strip()
+  if not is_channel:
+    return clean_url
+  base_no_query = clean_url.split("?")[0].rstrip("/")
+  if "/@" in base_no_query and not any(
+      base_no_query.endswith(suffix)
+      for suffix in ("/videos", "/streams", "/shorts", "/featured", "/playlists")
+  ):
+    return f"{base_no_query}/videos"
+  return clean_url
 
 
 def get_audio_duration(filepath: str) -> float:
@@ -365,22 +378,29 @@ def download_and_send_youtube(
 
 def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   pod_name = podcast["name"]
-  log(f"--- Fetching YouTube playlist for: {pod_name} ---")
+  is_channel = bool(podcast.get("channel_url"))
+  raw_url = podcast.get("channel_url") or podcast.get("playlist_url") or ""
+  source_url = normalize_source_url(raw_url, is_channel=is_channel)
+  source_type = "channel" if is_channel else "playlist"
+
+  log(f"--- Fetching YouTube {source_type} for: {pod_name} ({source_url}) ---")
 
   ydl_opts_list = get_base_ydl_opts(quiet=True, skip_download=True)
   ydl_opts_list["extract_flat"] = "in_playlist"
 
   with yt_dlp.YoutubeDL(ydl_opts_list) as ydl:
-    info = ydl.extract_info(podcast["playlist_url"], download=False)
+    info = ydl.extract_info(source_url, download=False)
 
   raw_entries = (info or {}).get("entries") or []
   usable_entries = [e for e in raw_entries if is_usable_entry(e)]
   log(
       f"Found {len(usable_entries)} usable videos out of {len(raw_entries)}"
-      " playlist items"
+      " items"
   )
 
-  latest_entries = list(reversed(usable_entries))[:MAX_LATEST_EPISODES]
+  # בפלייליסט החדשים לרוב בסוף, ובלשונית /videos של ערוץ החדשים לרוב כבר בראש הרשימה
+  ordered_entries = usable_entries if is_channel else list(reversed(usable_entries))
+  latest_entries = ordered_entries[:MAX_LATEST_EPISODES]
   log(f"Checking up to {len(latest_entries)} latest usable episodes")
 
   for entry in latest_entries:
