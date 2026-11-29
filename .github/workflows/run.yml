@@ -1,4 +1,4 @@
-name: Podcast Auto Uploader
+Name: Podcast Auto Uploader
 
 on:
   schedule:
@@ -89,7 +89,12 @@ jobs:
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
           EMAIL_TO: ${{ secrets.TO_EMAIL }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
-        run: python3 youtube_podcasts.py
+        run: |
+          if [ -n "$YOUTUBE_COOKIES" ]; then
+            printf '%s\n' "$YOUTUBE_COOKIES" > cookies.txt
+          fi
+          python3 youtube_podcasts.py
+          rm -f cookies.txt
 
       - name: Commit YouTube history
         run: |
