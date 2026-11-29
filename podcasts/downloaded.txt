@@ -65,3 +65,5 @@ rss:Gadi_Taub:a992ecbf-533c-4dd5-94fc-fe8e16f291fd
 rss:Tzemed_Reim:e5617cfa-65a3-4366-b753-ef90b890afbc
 rss:Al_HaMashmaut:Buzzsprout-20175874
 rss:Al_HaMashmaut:Buzzsprout-20127257
+rss:Gadi_Taub:6f948640-d82d-43cc-a099-d911c7d9e29a
+rss:HaKarnaf:b48fe06e-eb60-11f1-ad62-4fff94d51022
