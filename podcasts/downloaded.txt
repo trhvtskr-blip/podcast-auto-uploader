@@ -67,3 +67,5 @@ rss:Al_HaMashmaut:Buzzsprout-20175874
 rss:Al_HaMashmaut:Buzzsprout-20127257
 rss:Gadi_Taub:6f948640-d82d-43cc-a099-d911c7d9e29a
 rss:HaKarnaf:b48fe06e-eb60-11f1-ad62-4fff94d51022
+rss:Nadav_Perry:688c7dd1-a4e8-4c9f-8b7a-65a30a398e94
+rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/078d97a1-f31f-3103-b790-5789601b892f
