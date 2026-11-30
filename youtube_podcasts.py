@@ -20,6 +20,14 @@ PODCASTS = [
         "channel_url": "https://youtube.com/@leumanut?si=7wsFI77gt4tKberU",
         "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
     },
+    {
+        "name": "עודד הרוש",
+        "id_prefix": "OdedHaroush",
+        "playlist_url": (
+            "https://youtube.com/playlist?list=PLTZug04_T3wP0q3oCTU8FmRvXAEgzQMq_&si=W8M_Pk2Kqdy6oAoa"
+        ),
+        "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
+    },
 ]
 
 BASE_DIR = "podcasts"
@@ -387,6 +395,7 @@ def download_and_send_youtube(
 
 def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   pod_name = podcast["name"]
+  id_prefix = podcast.get("id_prefix") or pod_name
   is_channel = bool(podcast.get("channel_url"))
   raw_url = podcast.get("channel_url") or podcast.get("playlist_url") or ""
   source_url = normalize_source_url(raw_url, is_channel=is_channel)
@@ -416,7 +425,7 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   for entry in latest_entries:
     vid = entry.get("id", "")
     url = entry.get("webpage_url") or entry.get("url") or vid
-    eid = f"yt:{pod_name}:{vid or url}"
+    eid = f"yt:{id_prefix}:{vid or url}"
     ep_label = entry.get("title") or vid
 
     if eid in downloaded or vid in downloaded or url in downloaded:
