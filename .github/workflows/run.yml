@@ -76,7 +76,7 @@ jobs:
           echo "$HOME/.deno/bin" >> $GITHUB_PATH
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo-get install -y ffmpeg zip
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
 
       - name: Install Python dependencies
         run: |
