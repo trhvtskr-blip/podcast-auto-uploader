@@ -73,3 +73,4 @@ rss:Al_HaMashmaut:Buzzsprout-20170046
 rss:HaLiberal:a58ebd6e-c98f-4b61-a4bf-704966a107d9
 rss:HaKarnaf:cb26c83e-ec2c-11f1-a4ee-430362548887
 rss:Al_HaMashmaut:Buzzsprout-20187252
+rss:Ori_Melamed:aa377f90-064e-4dfe-bbcc-1ff45b49b490
