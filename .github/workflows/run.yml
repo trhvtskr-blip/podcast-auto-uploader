@@ -1,6 +1,5 @@
 name: Podcast Auto Uploader
 
-
 on:
   schedule:
     - cron: '0 5 * * *'
@@ -14,6 +13,7 @@ permissions:
 jobs:
   rss-job:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +58,7 @@ jobs:
     needs: rss-job
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -75,7 +76,7 @@ jobs:
           echo "$HOME/.deno/bin" >> $GITHUB_PATH
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
+        run: sudo apt-get update && sudo-get install -y ffmpeg zip
 
       - name: Install Python dependencies
         run: |
@@ -89,6 +90,8 @@ jobs:
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
           EMAIL_TO: ${{ secrets.TO_EMAIL }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: |
           if [ -n "$YOUTUBE_COOKIES" ]; then
