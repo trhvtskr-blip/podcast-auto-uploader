@@ -78,15 +78,22 @@ def cleanup_cookies_file(path: str = COOKIES_FILE) -> None:
 
 def get_base_ydl_opts(quiet: bool = False, skip_download: bool = False) -> dict:
   opts = {
-      "quiet": quiet,
-      "no_warnings": quiet,
+      "quiet": False,
+      "verbose": True,
+      "no_warnings": False,
       "skip_download": skip_download,
       "ignoreerrors": True,
       "js_runtimes": {"node": {}, "deno": {}},
       "remote_components": ["ejs:github"],
   }
   if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
+    log(
+        f"Using cookies file: {COOKIES_FILE}"
+        f" ({os.path.getsize(COOKIES_FILE)} bytes)"
+    )
     opts["cookiefile"] = COOKIES_FILE
+  else:
+    log("No cookies file found or file is empty.")
   return opts
 
 
