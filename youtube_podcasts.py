@@ -14,7 +14,12 @@ PODCASTS = [
             "https://youtube.com/@amitsegalnews?si=L577Jv-q7JYjYbsu"
         ),
         "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
-    }
+    },
+    {
+        "name": "LeuManut",
+        "channel_url": "https://youtube.com/@leumanut?si=7wsFI77gt4tKberU",
+        "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
+    },
 ]
 
 BASE_DIR = "podcasts"
@@ -334,7 +339,11 @@ def download_and_send_youtube(
 ) -> bool:
   video_id = entry.get("id", "")
   video_url = entry.get("webpage_url") or entry.get("url")
-  if not video_url or video_url == video_id or not str(video_url).startswith("http"):
+  if (
+      not video_url
+      or video_url == video_id
+      or not str(video_url).startswith("http")
+  ):
     video_url = f"https://www.youtube.com/watch?v={video_id}"
 
   title = entry.get("title") or f"{podcast_name} - {video_id}"
@@ -398,8 +407,9 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
       " items"
   )
 
-  # בפלייליסט החדשים לרוב בסוף, ובלשונית /videos של ערוץ החדשים לרוב כבר בראש הרשימה
-  ordered_entries = usable_entries if is_channel else list(reversed(usable_entries))
+  ordered_entries = (
+      usable_entries if is_channel else list(reversed(usable_entries))
+  )
   latest_entries = ordered_entries[:MAX_LATEST_EPISODES]
   log(f"Checking up to {len(latest_entries)} latest usable episodes")
 
