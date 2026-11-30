@@ -70,3 +70,5 @@ rss:HaKarnaf:b48fe06e-eb60-11f1-ad62-4fff94d51022
 rss:Nadav_Perry:688c7dd1-a4e8-4c9f-8b7a-65a30a398e94
 rss:Besalon_Shel_Sharon:sharongaloffice.podbean.com/078d97a1-f31f-3103-b790-5789601b892f
 rss:Al_HaMashmaut:Buzzsprout-20170046
+rss:HaLiberal:a58ebd6e-c98f-4b61-a4bf-704966a107d9
+rss:HaKarnaf:cb26c83e-ec2c-11f1-a4ee-430362548887
