@@ -40,6 +40,7 @@ OVERLAP_SECONDS = 1
 FILES_PER_GROUP = 5
 AUDIO_BITRATE = "128k"
 MAX_LATEST_EPISODES = 2
+MAX_FALLBACK_SCAN = 10
 
 
 def log(msg: str) -> None:
@@ -76,24 +77,18 @@ def cleanup_cookies_file(path: str = COOKIES_FILE) -> None:
       pass
 
 
-def get_base_ydl_opts(quiet: bool = False, skip_download: bool = False) -> dict:
+def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
   opts = {
-      "quiet": False,
-      "verbose": True,
-      "no_warnings": False,
+      "quiet": quiet,
+      "verbose": False,
+      "no_warnings": quiet,
       "skip_download": skip_download,
       "ignoreerrors": True,
       "js_runtimes": {"node": {}, "deno": {}},
       "remote_components": ["ejs:github"],
   }
   if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
-    log(
-        f"Using cookies file: {COOKIES_FILE}"
-        f" ({os.path.getsize(COOKIES_FILE)} bytes)"
-    )
     opts["cookiefile"] = COOKIES_FILE
-  else:
-    log("No cookies file found or file is empty.")
   return opts
 
 
@@ -314,7 +309,7 @@ def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
 
 def download_youtube_audio(video_url: str, base_path: str) -> str | None:
   output_template = base_path + ".%(ext)s"
-  ydl_opts = get_base_ydl_opts(quiet=False, skip_download=False)
+  ydl_opts = get_base_ydl_opts(quiet=True, skip_download=False)
   ydl_opts.update({
       "outtmpl": output_template,
       "postprocessors": [{
@@ -400,6 +395,30 @@ def download_and_send_youtube(
     cleanup_work_dir(raw_audio, work_dir)
 
 
+def try_entry(
+    entry: dict,
+    pod_name: str,
+    id_prefix: str,
+    downloaded: set[str],
+    custom_to: str | None,
+) -> str:
+  vid = entry.get("id", "")
+  url = entry.get("webpage_url") or entry.get("url") or vid
+  eid = f"yt:{id_prefix}:{vid or url}"
+  ep_label = entry.get("title") or vid
+
+  if eid in downloaded or vid in downloaded or url in downloaded:
+    log(f"Already downloaded & sent, skipping: {ep_label}")
+    return "skipped"
+
+  if download_and_send_youtube(entry, pod_name, custom_to=custom_to):
+    save_downloaded(eid)
+    downloaded.add(eid)
+    return "sent"
+
+  return "failed"
+
+
 def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   pod_name = podcast["name"]
   id_prefix = podcast.get("id_prefix") or pod_name
@@ -426,24 +445,25 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   ordered_entries = (
       usable_entries if is_channel else list(reversed(usable_entries))
   )
-  latest_entries = ordered_entries[:MAX_LATEST_EPISODES]
-  log(f"Checking up to {len(latest_entries)} latest usable episodes")
+  primary_entries = ordered_entries[:MAX_LATEST_EPISODES]
+  log(f"Checking up to {len(primary_entries)} latest usable episodes")
 
-  for entry in latest_entries:
-    vid = entry.get("id", "")
-    url = entry.get("webpage_url") or entry.get("url") or vid
-    eid = f"yt:{id_prefix}:{vid or url}"
-    ep_label = entry.get("title") or vid
+  had_failure = False
+  for entry in primary_entries:
+    status = try_entry(
+        entry, pod_name, id_prefix, downloaded, podcast.get("email")
+    )
+    if status == "failed":
+      had_failure = True
 
-    if eid in downloaded or vid in downloaded or url in downloaded:
-      log(f"Already downloaded & sent, skipping: {ep_label}")
-      continue
-
-    if download_and_send_youtube(
-        entry, pod_name, custom_to=podcast.get("email")
-    ):
-      save_downloaded(eid)
-      downloaded.add(eid)
+  if had_failure and len(ordered_entries) > MAX_LATEST_EPISODES:
+    fallback_entries = ordered_entries[MAX_LATEST_EPISODES:MAX_FALLBACK_SCAN]
+    log(
+        f"Latest episode(s) unavailable; scanning up to {len(fallback_entries)}"
+        " earlier episodes"
+    )
+    for entry in fallback_entries:
+      try_entry(entry, pod_name, id_prefix, downloaded, podcast.get("email"))
 
 
 if __name__ == "__main__":
