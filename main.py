@@ -29,7 +29,6 @@ RSS_FEEDS = {
     "Limin_Shor": "https://anchor.fm/s/11846571c/podcast/rss",
     "Besalon_Shel_Sharon": "https://feed.podbean.com/sharongaloffice/feed.xml",
     "Hayda": "https://feeds.megaphone.fm/POLTD6860225458",
-
 }
 
 HEADERS = {
@@ -42,7 +41,8 @@ HEADERS = {
 
 
 def sanitize_filename(name: str) -> str:
-  cleaned = re.sub(r'[\\/*?:"<>|]', "_", name or "")
+  safe_text = str(name or "")
+  cleaned = re.sub(r'[\\/*?:"<>|]', "_", safe_text)
   cleaned = re.sub(r"\s+", " ", cleaned).strip()
   return cleaned[:100] or "episode"
 
@@ -51,14 +51,15 @@ def load_downloaded(path: str = DOWNLOADED_FILE) -> set[str]:
   os.makedirs(OUTPUT_DIR, exist_ok=True)
   if not os.path.exists(path):
     return set()
-  with open(path, encoding="utf-8") as f:
+  with open(path, encoding="utf-8", errors="replace") as f:
     return {line.strip() for line in f if line.strip()}
 
 
 def save_downloaded(entry_id: str, path: str = DOWNLOADED_FILE) -> None:
   os.makedirs(OUTPUT_DIR, exist_ok=True)
+  safe_id = str(entry_id or "").encode("utf-8", errors="replace").decode("utf-8")
   with open(path, "a", encoding="utf-8") as f:
-    f.write(f"{entry_id}\n")
+    f.write(f"{safe_id}\n")
 
 
 def get_audio_duration(filepath: str) -> float:
@@ -254,10 +255,10 @@ def find_audio_url(entry) -> str:
   for enc in entry.get("enclosures", []) or []:
     href = enc.get("href") or enc.get("url")
     if href:
-      return href
+      return str(href)
   for link in entry.get("links", []) or []:
-    if "audio" in (link.get("type") or "") and link.get("href"):
-      return link.get("href")
+    if "audio" in str(link.get("type") or "") and link.get("href"):
+      return str(link.get("href"))
   return ""
 
 
@@ -271,7 +272,8 @@ def fetch_feed_smart(url: str, pod_name: str):
         f" bytes={len(resp.content)}"
     )
     if resp.status_code == 200 and resp.content:
-      return feedparser.parse(resp.content)
+      decoded_xml = resp.content.decode("utf-8", errors="replace")
+      return feedparser.parse(decoded_xml)
   except Exception as e:
     print(f"[{pod_name}] requests fallback: {e}")
   return feedparser.parse(url)
@@ -363,53 +365,56 @@ def process_rss_feeds() -> None:
         print(f"No entries for {pod}")
         continue
 
-      # בודק עד שני פרקים אחרונים בכל פיד
       for entry in entries[:MAX_LATEST_PER_FEED]:
-        ep_id = entry.get("id") or entry.get("link") or entry.get("title")
-        if not ep_id:
-          continue
-        eid = f"rss:{pod}:{ep_id}"
-        title = entry.get("title") or "Episode"
-
-        if eid in downloaded:
-          print(f"Already downloaded & sent, skipping: {title}")
-          continue
-
-        audio_url = find_audio_url(entry)
-        if not audio_url:
-          print(f"No audio URL: {title}")
-          continue
-
-        print(f"New episode found, downloading: {title}")
-        safe_pod = sanitize_filename(pod)
-        safe_ep = sanitize_filename(title)
-        raw_audio = os.path.join(OUTPUT_DIR, f"{safe_pod} - {safe_ep}.mp3")
-        work_dir = os.path.join(OUTPUT_DIR, f"work_{safe_pod}_{safe_ep[:40]}")
-
         try:
-          if not download_file(audio_url, raw_audio):
-            print(f"Download failed: {title}")
+          ep_id = entry.get("id") or entry.get("link") or entry.get("title")
+          if not ep_id:
+            continue
+          eid = f"rss:{pod}:{ep_id}"
+          title = entry.get("title") or "Episode"
+
+          if eid in downloaded:
+            print(f"Already downloaded & sent, skipping: {title}")
             continue
 
-          chunks = split_audio_to_chunks(raw_audio, work_dir, pod, title)
-          if not chunks:
-            print(f"No chunks created for: {title}")
+          audio_url = find_audio_url(entry)
+          if not audio_url:
+            print(f"No audio URL: {title}")
             continue
 
-          zip_paths = create_grouped_zips(chunks, work_dir, pod, title)
-          all_sent = True
-          total_zips = len(zip_paths)
+          print(f"New episode found, downloading: {title}")
+          safe_pod = sanitize_filename(pod)
+          safe_ep = sanitize_filename(title)
+          raw_audio = os.path.join(OUTPUT_DIR, f"{safe_pod} - {safe_ep}.mp3")
+          work_dir = os.path.join(OUTPUT_DIR, f"work_{safe_pod}_{safe_ep[:40]}")
+          chunks = []
 
-          for idx, zp in enumerate(zip_paths, start=1):
-            if not send_zip_email(pod, title, zp, idx, total_zips):
-              all_sent = False
+          try:
+            if not download_file(audio_url, raw_audio):
+              print(f"Download failed: {title}")
+              continue
 
-          if all_sent:
-            save_downloaded(eid)
-            downloaded.add(eid)
-            print(f"Successfully processed and sent: {title}")
-        finally:
-          cleanup_work_dir(raw_audio, work_dir)
+            chunks = split_audio_to_chunks(raw_audio, work_dir, pod, title)
+            if not chunks:
+              print(f"No chunks created for: {title}")
+              continue
+
+            zip_paths = create_grouped_zips(chunks, work_dir, pod, title)
+            all_sent = True
+            total_zips = len(zip_paths)
+
+            for idx, zp in enumerate(zip_paths, start=1):
+              if not send_zip_email(pod, title, zp, idx, total_zips):
+                all_sent = False
+
+            if all_sent:
+              save_downloaded(eid)
+              downloaded.add(eid)
+              print(f"Successfully processed and sent: {title}")
+          finally:
+            cleanup_work_dir(raw_audio, work_dir)
+        except Exception as entry_err:
+          print(f"[Entry error] {pod}: {entry_err}")
 
     except Exception as e:
       print(f"[RSS error] {pod}: {e}")
