@@ -76,3 +76,5 @@ rss:Al_HaMashmaut:Buzzsprout-20187252
 rss:Ori_Melamed:aa377f90-064e-4dfe-bbcc-1ff45b49b490
 rss:Gadi_Taub:8e9ddeed-610e-44ea-935e-8a4ce0c61201
 rss:HaKarnaf:88ea568c-ed1e-11f1-9e36-835170f2b33f
+rss:Hayda:46fb1bba-e8bb-11f1-a9aa-d7fed13d76ea
+rss:Hayda:e1d150d0-e381-11f1-a1ce-4b43af31f072
