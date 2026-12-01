@@ -15,6 +15,7 @@ RSS_FEEDS = {
     "Al_HaMashmaut": "https://feeds.buzzsprout.com/278171.rss",
     "Gadi_Taub": "https://feeds.captivate.fm/shomersaf/",
     "Ori_Melamed": "https://anchor.fm/s/f5b254a8/podcast/rss",
+    "Hayda": "https://feeds.megaphone.fm/POLTD6860225458",
 }
 
 HEADERS = {
