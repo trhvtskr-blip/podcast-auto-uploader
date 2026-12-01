@@ -2,6 +2,8 @@ import os
 import re
 import smtplib
 import subprocess
+import traceback
+import xml.etree.ElementTree as ET
 import zipfile
 from email.message import EmailMessage
 import feedparser
@@ -84,7 +86,8 @@ def get_audio_duration(filepath: str) -> float:
       ],
       stdout=subprocess.PIPE,
       stderr=subprocess.PIPE,
-      text=True,
+      encoding="utf-8",
+      errors="replace",
   )
   if res.returncode != 0:
     return 0.0
@@ -123,6 +126,8 @@ def split_audio_to_chunks(
             f"{CHUNK_SECONDS:.2f}",
             "-i",
             input_audio,
+            "-map_metadata",
+            "-1",
             "-c:a",
             "libmp3lame",
             "-b:a",
@@ -131,7 +136,8 @@ def split_audio_to_chunks(
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if (
         res.returncode == 0
@@ -259,18 +265,41 @@ def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
       pass
 
 
-def find_audio_url(entry) -> str:
-  for enc in entry.get("enclosures", []) or []:
-    href = enc.get("href") or enc.get("url")
-    if href:
-      return clean_utf8_text(href)
-  for link in entry.get("links", []) or []:
-    if "audio" in clean_utf8_text(link.get("type")) and link.get("href"):
-      return clean_utf8_text(link.get("href"))
-  return ""
+def parse_xml_fallback_items(raw_bytes: bytes, pod_name: str) -> list[dict]:
+  text = raw_bytes.decode("utf-8", errors="replace")
+  text = re.sub(
+      r'<\?xml[^>]*encoding=["\'][^"\']*["\'][^>]*\?>',
+      '<?xml version="1.0" encoding="utf-8"?>',
+      text,
+      count=1,
+      flags=re.IGNORECASE,
+  )
+  items = []
+  try:
+    root = ET.fromstring(text)
+    for item in root.findall(".//item")[:MAX_LATEST_PER_FEED]:
+      title = clean_utf8_text(item.findtext("title")) or "Episode"
+      guid = clean_utf8_text(item.findtext("guid"))
+      link = clean_utf8_text(item.findtext("link"))
+      enc = item.find("enclosure")
+      audio_url = (
+          clean_utf8_text(enc.attrib.get("url"))
+          if enc is not None and enc.attrib
+          else ""
+      )
+      ep_id = guid or link or title
+      items.append({
+          "id": ep_id,
+          "title": title,
+          "audio_url": audio_url,
+      })
+  except Exception as e:
+    print(f"[{pod_name}] XML fallback parse error: {clean_utf8_text(e)}")
+  return items
 
 
-def fetch_feed_smart(url: str, pod_name: str):
+def extract_entries_safely(url: str, pod_name: str) -> list[dict]:
+  raw_bytes = b""
   try:
     resp = requests.get(
         url, headers=HEADERS, timeout=30, allow_redirects=True
@@ -280,7 +309,14 @@ def fetch_feed_smart(url: str, pod_name: str):
         f" bytes={len(resp.content)}"
     )
     if resp.status_code == 200 and resp.content:
-      clean_text = resp.content.decode("utf-8", errors="replace")
+      raw_bytes = resp.content
+  except Exception as e:
+    print(f"[{pod_name}] requests error: {clean_utf8_text(e)}")
+
+  parsed_entries = []
+  if raw_bytes:
+    try:
+      clean_text = raw_bytes.decode("utf-8", errors="replace")
       clean_text = re.sub(
           r'<\?xml[^>]*encoding=["\'][^"\']*["\'][^>]*\?>',
           '<?xml version="1.0" encoding="utf-8"?>',
@@ -288,10 +324,47 @@ def fetch_feed_smart(url: str, pod_name: str):
           count=1,
           flags=re.IGNORECASE,
       )
-      return feedparser.parse(clean_text.encode("utf-8", errors="replace"))
-  except Exception as e:
-    print(f"[{pod_name}] requests fallback: {e}")
-  return feedparser.parse(url)
+      feed = feedparser.parse(clean_text.encode("utf-8", errors="replace"))
+      for entry in (feed.entries or [])[:MAX_LATEST_PER_FEED]:
+        try:
+          ep_id = clean_utf8_text(
+              entry.get("id") or entry.get("link") or entry.get("title")
+          )
+          title = clean_utf8_text(entry.get("title")) or "Episode"
+          audio_url = ""
+          for enc in entry.get("enclosures", []) or []:
+            href = enc.get("href") or enc.get("url")
+            if href:
+              audio_url = clean_utf8_text(href)
+              break
+          if not audio_url:
+            for link in entry.get("links", []) or []:
+              if "audio" in clean_utf8_text(link.get("type")) and link.get(
+                  "href"
+              ):
+                audio_url = clean_utf8_text(link.get("href"))
+                break
+          if ep_id:
+            parsed_entries.append({
+                "id": ep_id,
+                "title": title,
+                "audio_url": audio_url,
+            })
+        except Exception as item_err:
+          print(
+              f"[{pod_name}] feedparser item skipped:"
+              f" {clean_utf8_text(item_err)}"
+          )
+    except Exception as fp_err:
+      print(
+          f"[{pod_name}] feedparser failed: {clean_utf8_text(fp_err)} -> trying"
+          " XML fallback"
+      )
+
+  if not parsed_entries and raw_bytes:
+    parsed_entries = parse_xml_fallback_items(raw_bytes, pod_name)
+
+  return parsed_entries
 
 
 def download_file(url: str, dest: str) -> bool:
@@ -352,7 +425,8 @@ def download_file(url: str, dest: str) -> bool:
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if (
         res.returncode == 0
@@ -374,17 +448,14 @@ def process_rss_feeds() -> None:
   for pod, url in RSS_FEEDS.items():
     print(f"--- Fetching RSS for: {pod} ---")
     try:
-      feed = fetch_feed_smart(url, pod)
-      entries = feed.entries or []
+      entries = extract_entries_safely(url, pod)
       if not entries:
         print(f"No entries for {pod}")
         continue
 
       for entry in entries[:MAX_LATEST_PER_FEED]:
         try:
-          ep_id = clean_utf8_text(
-              entry.get("id") or entry.get("link") or entry.get("title")
-          )
+          ep_id = clean_utf8_text(entry.get("id"))
           if not ep_id:
             continue
           eid = f"rss:{pod}:{ep_id}"
@@ -394,7 +465,7 @@ def process_rss_feeds() -> None:
             print(f"Already downloaded & sent, skipping: {title}")
             continue
 
-          audio_url = find_audio_url(entry)
+          audio_url = clean_utf8_text(entry.get("audio_url"))
           if not audio_url:
             print(f"No audio URL: {title}")
             continue
@@ -432,6 +503,7 @@ def process_rss_feeds() -> None:
             cleanup_work_dir(raw_audio, work_dir)
         except Exception as entry_err:
           print(f"[Entry error] {pod}: {clean_utf8_text(entry_err)}")
+          print(clean_utf8_text(traceback.format_exc()))
 
     except Exception as e:
       print(f"[RSS error] {pod}: {clean_utf8_text(e)}")
