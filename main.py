@@ -40,8 +40,16 @@ HEADERS = {
 }
 
 
+def clean_utf8_text(value) -> str:
+  if value is None:
+    return ""
+  if isinstance(value, bytes):
+    return value.decode("utf-8", errors="replace")
+  return str(value).encode("utf-8", errors="replace").decode("utf-8")
+
+
 def sanitize_filename(name: str) -> str:
-  safe_text = str(name or "")
+  safe_text = clean_utf8_text(name)
   cleaned = re.sub(r'[\\/*?:"<>|]', "_", safe_text)
   cleaned = re.sub(r"\s+", " ", cleaned).strip()
   return cleaned[:100] or "episode"
@@ -57,7 +65,7 @@ def load_downloaded(path: str = DOWNLOADED_FILE) -> set[str]:
 
 def save_downloaded(entry_id: str, path: str = DOWNLOADED_FILE) -> None:
   os.makedirs(OUTPUT_DIR, exist_ok=True)
-  safe_id = str(entry_id or "").encode("utf-8", errors="replace").decode("utf-8")
+  safe_id = clean_utf8_text(entry_id)
   with open(path, "a", encoding="utf-8") as f:
     f.write(f"{safe_id}\n")
 
@@ -190,16 +198,16 @@ def send_zip_email(
     print("Missing EMAIL_USER / EMAIL_PASS / EMAIL_TO")
     return False
 
+  safe_pod = clean_utf8_text(podcast_name)
+  safe_ep = clean_utf8_text(episode_title)
   size_mb = os.path.getsize(zip_path) / (1024 * 1024)
   msg = EmailMessage()
-  msg["Subject"] = (
-      f"[{podcast_name}] {episode_title} ({group_idx}/{total_groups})"
-  )
+  msg["Subject"] = f"[{safe_pod}] {safe_ep} ({group_idx}/{total_groups})"
   msg["From"] = user
   msg["To"] = to_addr
   msg.set_content(
-      f"Podcast: {podcast_name}\n"
-      f"Episode: {episode_title}\n"
+      f"Podcast: {safe_pod}\n"
+      f"Episode: {safe_ep}\n"
       f"Group: {group_idx} of {total_groups}\n"
       f"Archive size: {size_mb:.2f} MB"
   )
@@ -220,7 +228,7 @@ def send_zip_email(
       server.starttls()
       server.login(user, pwd)
       server.send_message(msg)
-    print(f"Sent email ({group_idx}/{total_groups}) for {episode_title}")
+    print(f"Sent email ({group_idx}/{total_groups}) for {safe_ep}")
     return True
   except Exception as e:
     print(f"Failed sending email ({group_idx}/{total_groups}): {e}")
@@ -255,10 +263,10 @@ def find_audio_url(entry) -> str:
   for enc in entry.get("enclosures", []) or []:
     href = enc.get("href") or enc.get("url")
     if href:
-      return str(href)
+      return clean_utf8_text(href)
   for link in entry.get("links", []) or []:
-    if "audio" in str(link.get("type") or "") and link.get("href"):
-      return str(link.get("href"))
+    if "audio" in clean_utf8_text(link.get("type")) and link.get("href"):
+      return clean_utf8_text(link.get("href"))
   return ""
 
 
@@ -272,8 +280,15 @@ def fetch_feed_smart(url: str, pod_name: str):
         f" bytes={len(resp.content)}"
     )
     if resp.status_code == 200 and resp.content:
-      decoded_xml = resp.content.decode("utf-8", errors="replace")
-      return feedparser.parse(decoded_xml)
+      clean_text = resp.content.decode("utf-8", errors="replace")
+      clean_text = re.sub(
+          r'<\?xml[^>]*encoding=["\'][^"\']*["\'][^>]*\?>',
+          '<?xml version="1.0" encoding="utf-8"?>',
+          clean_text,
+          count=1,
+          flags=re.IGNORECASE,
+      )
+      return feedparser.parse(clean_text.encode("utf-8", errors="replace"))
   except Exception as e:
     print(f"[{pod_name}] requests fallback: {e}")
   return feedparser.parse(url)
@@ -367,11 +382,13 @@ def process_rss_feeds() -> None:
 
       for entry in entries[:MAX_LATEST_PER_FEED]:
         try:
-          ep_id = entry.get("id") or entry.get("link") or entry.get("title")
+          ep_id = clean_utf8_text(
+              entry.get("id") or entry.get("link") or entry.get("title")
+          )
           if not ep_id:
             continue
           eid = f"rss:{pod}:{ep_id}"
-          title = entry.get("title") or "Episode"
+          title = clean_utf8_text(entry.get("title")) or "Episode"
 
           if eid in downloaded:
             print(f"Already downloaded & sent, skipping: {title}")
@@ -414,10 +431,10 @@ def process_rss_feeds() -> None:
           finally:
             cleanup_work_dir(raw_audio, work_dir)
         except Exception as entry_err:
-          print(f"[Entry error] {pod}: {entry_err}")
+          print(f"[Entry error] {pod}: {clean_utf8_text(entry_err)}")
 
     except Exception as e:
-      print(f"[RSS error] {pod}: {e}")
+      print(f"[RSS error] {pod}: {clean_utf8_text(e)}")
 
 
 if __name__ == "__main__":
