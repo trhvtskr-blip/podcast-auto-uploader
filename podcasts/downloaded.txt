@@ -79,3 +79,6 @@ rss:HaKarnaf:88ea568c-ed1e-11f1-9e36-835170f2b33f
 rss:Hayda:46fb1bba-e8bb-11f1-a9aa-d7fed13d76ea
 rss:Hayda:e1d150d0-e381-11f1-a1ce-4b43af31f072
 rss:Al_HaMashmaut:Buzzsprout-20202284
+rss:HaLiberal:53b4a7ef-7197-4c0e-a48c-9dcd82ec3ccf
+rss:Gadi_Taub:96c8fb2f-e25f-4260-9793-2808275486ab
+rss:HaKarnaf:b144bb96-edd1-11f1-9370-03f1d2555519
