@@ -28,6 +28,14 @@ PODCASTS = [
         ),
         "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
     },
+    {
+        "name": "NewPlaylist",
+        "id_prefix": "NewPlaylist",
+        "playlist_url": (
+            "https://youtube.com/playlist?list=PLcv3NFnLaZVasCHfk6TUJ57_RM_BnlPHB&si=Go0LfW010CBn0-1y"
+        ),
+        "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
+    },
 ]
 
 BASE_DIR = "podcasts"
@@ -119,7 +127,8 @@ def get_audio_duration(filepath: str) -> float:
       ],
       stdout=subprocess.PIPE,
       stderr=subprocess.PIPE,
-      text=True,
+      encoding="utf-8",
+      errors="replace",
   )
   if res.returncode != 0:
     return 0.0
@@ -159,6 +168,8 @@ def split_audio_to_chunks(
             f"{CHUNK_SECONDS:.2f}",
             "-i",
             input_audio,
+            "-map_metadata",
+            "-1",
             "-c:a",
             "libmp3lame",
             "-b:a",
@@ -167,7 +178,8 @@ def split_audio_to_chunks(
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if (
         res.returncode == 0
