@@ -82,3 +82,6 @@ rss:Al_HaMashmaut:Buzzsprout-20202284
 rss:HaLiberal:53b4a7ef-7197-4c0e-a48c-9dcd82ec3ccf
 rss:Gadi_Taub:96c8fb2f-e25f-4260-9793-2808275486ab
 rss:HaKarnaf:b144bb96-edd1-11f1-9370-03f1d2555519
+rss:Al_HaMashmaut:Buzzsprout-20212437
+rss:Al_HaMashmaut:Buzzsprout-20212436
+rss:Kampainla:65c4b8fb-a2de-4f54-8d43-e8a1dd174ef8
