@@ -215,3 +215,6 @@ tg:Moshepargod/79047
 tg:Moshepargod/79048
 tg:Moshepargod/79049
 tg:Moshepargod/79050
+tg:amitsegal/67985
+tg:Moshepargod/79097
+tg:Moshepargod/79098
