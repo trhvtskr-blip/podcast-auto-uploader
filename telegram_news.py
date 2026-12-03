@@ -9,11 +9,12 @@ import zipfile
 from datetime import datetime
 from email.message import EmailMessage
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 import requests
 
 # --- הגדרת ערוצי הטלגרם למעקב ---
-# username = החלק שאחרי t.me/ בקישור לערוץ הציבורי
+# אם אחד הערוצים לא מחזיר הודעות בלוג, בדוק את הקישור הציבורי שלו (t.me/...) ועדכן את ה-username כאן
 CHANNELS = [
     {"name": "עמית סגל", "username": "amitsegal"},
     {"name": "ינון מגל", "username": "yinonmagal"},
@@ -23,7 +24,9 @@ CHANNELS = [
 
 BASE_DIR = "podcasts"
 HISTORY_FILE = os.path.join(BASE_DIR, "downloaded_telegram.txt")
-MAX_MESSAGES_PER_RUN = 15
+MAX_MESSAGES_PER_RUN = 80  # סורק עד 80 הודעות אחרונות כדי להגיע לתחילת היום
+ONLY_FROM_START_OF_DAY = True  # לקחת הודעות מהיום (00:00 שעון ישראל) ואילך
+LOCAL_TZ = ZoneInfo("Asia/Jerusalem")
 
 HEADERS = {
     "User-Agent": (
@@ -60,7 +63,6 @@ def extract_message_html_and_text(msg_div) -> tuple[str, str]:
   if not text_el:
     return "", ""
 
-  # גרסת טקסט גיבוי
   plain_copy = BeautifulSoup(str(text_el), "html.parser")
   for br in plain_copy.find_all("br"):
     br.replace_with("\n")
@@ -75,7 +77,6 @@ def extract_message_html_and_text(msg_div) -> tuple[str, str]:
   ]
   plain_text = "\n".join(line for line in plain_lines if line).strip()
 
-  # גרסת HTML
   html_copy = BeautifulSoup(str(text_el), "html.parser")
   for a in html_copy.find_all("a", href=True):
     href = a["href"].strip()
@@ -131,6 +132,19 @@ def extract_media_info(msg_div) -> dict:
   }
 
 
+def parse_message_local_dt(msg_div) -> datetime | None:
+  time_el = msg_div.select_one("time.time")
+  if not time_el or not time_el.get("datetime"):
+    return None
+  try:
+    dt = datetime.fromisoformat(time_el["datetime"])
+    if dt.tzinfo is None:
+      dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+    return dt.astimezone(LOCAL_TZ)
+  except ValueError:
+    return None
+
+
 def guess_image_ext(url: str, content_type: str) -> str:
   ct = (content_type or "").split(";")[0].strip().lower()
   ext_map = {
@@ -155,10 +169,6 @@ def guess_image_ext(url: str, content_type: str) -> str:
 
 
 def download_images_for_zip(updates: list[dict]) -> dict[str, bytes]:
-  """
-    מחזיר מילון של: {נתיב_בתוך_הזיפ: בייטים_של_התמונה}
-    ומעדכן בכל פריט את local_images לרשימת נתיבים יחסיים מתוך קובץ ה-HTML.
-    """
   zip_images: dict[str, bytes] = {}
   img_counter = 0
 
@@ -193,7 +203,7 @@ def download_images_for_zip(updates: list[dict]) -> dict[str, bytes]:
 
 
 def fetch_channel_updates(
-    channel: dict, history: set[str]
+    channel: dict, history: set[str], start_of_today_local: datetime
 ) -> tuple[list[dict], list[str]]:
   name = channel["name"]
   username = channel["username"].lstrip("@").strip()
@@ -220,6 +230,7 @@ def fetch_channel_updates(
   recent_boxes = message_boxes[-MAX_MESSAGES_PER_RUN:]
   new_updates = []
   new_ids = []
+  skipped_old = 0
 
   for box in recent_boxes:
     data_post = (box.get("data-post") or "").strip()
@@ -229,6 +240,12 @@ def fetch_channel_updates(
     entry_id = f"tg:{data_post}"
     if entry_id in history:
       continue
+
+    msg_local_dt = parse_message_local_dt(box)
+    if ONLY_FROM_START_OF_DAY and msg_local_dt is not None:
+      if msg_local_dt < start_of_today_local:
+        skipped_old += 1
+        continue
 
     msg_html, plain_text = extract_message_html_and_text(box)
     media = extract_media_info(box)
@@ -243,15 +260,9 @@ def fetch_channel_updates(
           f"[{html.escape(media['label'])} ללא טקסט]</span>"
       )
 
-    time_el = box.select_one("time.time")
-    timestamp_str = ""
-    if time_el and time_el.get("datetime"):
-      try:
-        dt = datetime.fromisoformat(time_el["datetime"])
-        timestamp_str = dt.strftime("%d/%m %H:%M")
-      except ValueError:
-        timestamp_str = time_el.get_text(strip=True)
-
+    timestamp_str = (
+        msg_local_dt.strftime("%d/%m %H:%M") if msg_local_dt else ""
+    )
     post_link = f"https://t.me/{data_post}"
     new_updates.append({
         "id": entry_id,
@@ -266,7 +277,10 @@ def fetch_channel_updates(
     })
     new_ids.append(entry_id)
 
-  log(f"Found {len(new_updates)} new messages for {name}")
+  log(
+      f"Found {len(new_updates)} new messages for {name}"
+      f" (skipped {skipped_old} before start of today)."
+  )
   return new_updates, new_ids
 
 
@@ -368,7 +382,7 @@ def build_html_email(updates: list[dict], now_str: str) -> str:
 </html>"""
 
 
-def send_digest_email(updates: list[dict]) -> bool:
+def send_digest_email(updates: list[dict], now_local: datetime) -> bool:
   sender = (
       os.environ.get("EMAIL_USER")
       or os.environ.get("FROM_EMAIL")
@@ -383,9 +397,8 @@ def send_digest_email(updates: list[dict]) -> bool:
 
   zip_images = download_images_for_zip(updates)
 
-  now_dt = datetime.now()
-  now_str = now_dt.strftime("%d/%m/%Y %H:%M")
-  file_stamp = now_dt.strftime("%Y-%m-%d_%H-%M")
+  now_str = now_local.strftime("%d/%m/%Y %H:%M")
+  file_stamp = now_local.strftime("%Y-%m-%d_%H-%M")
 
   plain_lines = [f"סיכום עדכוני טלגרם חדשים ({now_str}):", "=" * 45, ""]
   for item in updates:
@@ -453,11 +466,16 @@ if __name__ == "__main__":
   os.makedirs(BASE_DIR, exist_ok=True)
   history = load_history()
 
+  now_local = datetime.now(LOCAL_TZ)
+  start_of_today_local = now_local.replace(
+      hour=0, minute=0, second=0, microsecond=0
+  )
+
   all_updates = []
   all_new_ids = []
 
   for ch in CHANNELS:
-    updates, new_ids = fetch_channel_updates(ch, history)
+    updates, new_ids = fetch_channel_updates(ch, history, start_of_today_local)
     all_updates.extend(updates)
     all_new_ids.extend(new_ids)
     time.sleep(1.5)
@@ -465,5 +483,5 @@ if __name__ == "__main__":
   if not all_updates:
     log("No new Telegram updates across all channels.")
   else:
-    if send_digest_email(all_updates):
+    if send_digest_email(all_updates, now_local):
       save_history(all_new_ids)
