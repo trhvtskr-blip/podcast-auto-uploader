@@ -1,10 +1,14 @@
 import html
+import mimetypes
 import os
 import re
 import smtplib
+import tempfile
 import time
+import zipfile
 from datetime import datetime
 from email.message import EmailMessage
+from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 import requests
 
@@ -92,24 +96,27 @@ def extract_message_html_and_text(msg_div) -> tuple[str, str]:
 
 
 def extract_media_info(msg_div) -> dict:
-  photo_url = ""
-  photo_el = msg_div.select_one(".tgme_widget_message_photo_wrap")
-  if photo_el:
+  photo_urls: list[str] = []
+
+  for photo_el in msg_div.select(".tgme_widget_message_photo_wrap"):
+    url = ""
     style_attr = photo_el.get("style") or ""
     m = re.search(r"background-image\s*:\s*url\(['\"]?(.*?)['\"]?\)", style_attr)
     if m:
-      photo_url = html.unescape(m.group(1).strip())
-    if not photo_url:
+      url = html.unescape(m.group(1).strip())
+    if not url:
       img_el = photo_el.select_one("img[src]")
       if img_el:
-        photo_url = img_el.get("src", "").strip()
+        url = img_el.get("src", "").strip()
+    if url and url not in photo_urls:
+      photo_urls.append(url)
 
   has_video = bool(msg_div.select_one(".tgme_widget_message_video_wrap, video"))
   has_doc = bool(msg_div.select_one(".tgme_widget_message_document_wrap"))
   has_voice = bool(msg_div.select_one(".tgme_widget_message_voice_wrap"))
 
   media_labels = []
-  if photo_url or msg_div.select_one(".tgme_widget_message_photo_wrap"):
+  if photo_urls or msg_div.select_one(".tgme_widget_message_photo_wrap"):
     media_labels.append("תמונה")
   if has_video:
     media_labels.append("סרטון")
@@ -119,9 +126,70 @@ def extract_media_info(msg_div) -> dict:
     media_labels.append("הקלטה קולית")
 
   return {
-      "photo_url": photo_url,
+      "photo_urls": photo_urls,
       "label": " / ".join(media_labels),
   }
+
+
+def guess_image_ext(url: str, content_type: str) -> str:
+  ct = (content_type or "").split(";")[0].strip().lower()
+  ext_map = {
+      "image/jpeg": ".jpg",
+      "image/jpg": ".jpg",
+      "image/png": ".png",
+      "image/webp": ".webp",
+      "image/gif": ".gif",
+  }
+  if ct in ext_map:
+    return ext_map[ct]
+
+  guessed = mimetypes.guess_extension(ct) if ct else ""
+  if guessed:
+    return ".jpg" if guessed == ".jpe" else guessed
+
+  path_ext = os.path.splitext(urlparse(url).path)[1].lower()
+  if path_ext in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+    return ".jpg" if path_ext == ".jpeg" else path_ext
+
+  return ".jpg"
+
+
+def download_images_for_zip(updates: list[dict]) -> dict[str, bytes]:
+  """
+    מחזיר מילון של: {נתיב_בתוך_הזיפ: בייטים_של_התמונה}
+    ומעדכן בכל פריט את local_images לרשימת נתיבים יחסיים מתוך קובץ ה-HTML.
+    """
+  zip_images: dict[str, bytes] = {}
+  img_counter = 0
+
+  for item in updates:
+    item["local_images"] = []
+    for raw_url in item.get("photo_urls") or []:
+      if not (
+          raw_url.startswith("https://") or raw_url.startswith("http://")
+      ):
+        continue
+      try:
+        resp = requests.get(raw_url, headers=HEADERS, timeout=25)
+        resp.raise_for_status()
+        data = resp.content
+        if not data or len(data) < 200:
+          continue
+        content_type = resp.headers.get("Content-Type", "")
+        if content_type and not content_type.lower().startswith("image/"):
+          continue
+
+        img_counter += 1
+        ext = guess_image_ext(raw_url, content_type)
+        safe_post_id = re.sub(r"[^A-Za-z0-9_-]+", "_", item["id"])
+        zip_member_path = f"images/{img_counter:02d}_{safe_post_id}{ext}"
+        zip_images[zip_member_path] = data
+        item["local_images"].append(zip_member_path)
+      except Exception as e:
+        log(f"Failed downloading image ({raw_url}): {e}")
+
+  log(f"Downloaded {len(zip_images)} images for ZIP archive.")
+  return zip_images
 
 
 def fetch_channel_updates(
@@ -192,7 +260,8 @@ def fetch_channel_updates(
         "html_text": msg_html,
         "plain_text": plain_text,
         "media_label": media["label"],
-        "photo_url": media["photo_url"],
+        "photo_urls": media["photo_urls"],
+        "local_images": [],
         "link": post_link,
     })
     new_ids.append(entry_id)
@@ -222,20 +291,24 @@ def build_html_email(updates: list[dict], now_str: str) -> str:
           if item["media_label"]
           else ""
       )
-      photo_block = ""
-      if item["photo_url"] and (
-          item["photo_url"].startswith("https://")
-          or item["photo_url"].startswith("http://")
-      ):
-        safe_photo = html.escape(item["photo_url"])
-        photo_block = (
-            f"<div style='margin-top:10px;'>"
-            f"<a href='{html.escape(item['link'])}' target='_blank' "
-            f"rel='noopener noreferrer'>"
-            f"<img src='{safe_photo}' alt='תמונה מהפוסט' "
-            f"style='max-width:100%;height:auto;border-radius:8px;"
-            f"border:1px solid #e0e0e0;'></a></div>"
-        )
+
+      images_to_render = item.get("local_images") or item.get("photo_urls") or []
+      photo_blocks = []
+      for src_url in images_to_render:
+        if (
+            src_url.startswith("images/")
+            or src_url.startswith("https://")
+            or src_url.startswith("http://")
+        ):
+          safe_src = html.escape(src_url)
+          photo_blocks.append(
+              f"<div style='margin-top:10px;'>"
+              f"<a href='{html.escape(item['link'])}' target='_blank' "
+              f"rel='noopener noreferrer'>"
+              f"<img src='{safe_src}' alt='תמונה מהפוסט' "
+              f"style='max-width:100%;height:auto;border-radius:8px;"
+              f"border:1px solid #e0e0e0;'></a></div>"
+          )
 
       card = f"""
       <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;
@@ -246,7 +319,7 @@ def build_html_email(updates: list[dict], now_str: str) -> str:
           {item['html_text']}
         </div>
         {media_tag}
-        {photo_block}
+        {''.join(photo_blocks)}
         <div style="margin-top:10px;font-size:13px;">
           <a href="{html.escape(item['link'])}" target="_blank"
              rel="noopener noreferrer"
@@ -308,21 +381,49 @@ def send_digest_email(updates: list[dict]) -> bool:
     log("Missing email credentials/recipient in environment variables.")
     return False
 
-  now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
-  msg = EmailMessage()
-  msg["Subject"] = f"עדכוני חדשות מטלגרם ({len(updates)} הודעות) - {now_str}"
-  msg["From"] = sender
-  msg["To"] = receiver
+  zip_images = download_images_for_zip(updates)
+
+  now_dt = datetime.now()
+  now_str = now_dt.strftime("%d/%m/%Y %H:%M")
+  file_stamp = now_dt.strftime("%Y-%m-%d_%H-%M")
 
   plain_lines = [f"סיכום עדכוני טלגרם חדשים ({now_str}):", "=" * 45, ""]
   for item in updates:
     t = f"[{item['time']}] " if item["time"] else ""
     plain_lines.append(f"{item['channel']} - {t}{item['plain_text']}")
+    if item.get("local_images"):
+      plain_lines.append(f"תמונות בזיפ: {', '.join(item['local_images'])}")
     plain_lines.append(f"קישור: {item['link']}\n")
-  msg.set_content("\n".join(plain_lines))
+  plain_body = "\n".join(plain_lines)
 
   html_body = build_html_email(updates, now_str)
-  msg.add_alternative(html_body, subtype="html")
+
+  zip_filename = f"telegram_news_{file_stamp}.zip"
+  zip_path = os.path.join(tempfile.gettempdir(), zip_filename)
+
+  with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+    zf.writestr(f"telegram_news_{file_stamp}.html", html_body.encode("utf-8"))
+    zf.writestr(f"telegram_news_{file_stamp}.txt", plain_body.encode("utf-8"))
+    for img_member_path, img_bytes in zip_images.items():
+      zf.writestr(img_member_path, img_bytes)
+
+  msg = EmailMessage()
+  msg["Subject"] = f"עדכוני חדשות מטלגרם ({len(updates)} הודעות) - {now_str}"
+  msg["From"] = sender
+  msg["To"] = receiver
+  msg.set_content(
+      f"מצורף קובץ ZIP עם {len(updates)} עדכוני חדשות חדשים מטלגרם ({now_str})"
+      f" ו-{len(zip_images)} תמונות.\n"
+      "בתוך הקובץ תמצא גרסת HTML מעוצבת, גרסת טקסט (TXT) ותיקיית images/."
+  )
+
+  with open(zip_path, "rb") as f:
+    msg.add_attachment(
+        f.read(),
+        maintype="application",
+        subtype="zip",
+        filename=zip_filename,
+    )
 
   smtp_server = os.environ.get("SMTP_SERVER") or "smtp.gmail.com"
   smtp_port = int(os.environ.get("SMTP_PORT") or "587")
@@ -332,11 +433,20 @@ def send_digest_email(updates: list[dict]) -> bool:
       server.starttls()
       server.login(sender, password)
       server.send_message(msg)
-    log(f"Successfully sent Telegram HTML digest email with {len(updates)} updates.")
+    log(
+        f"Successfully sent Telegram ZIP ({zip_filename}) with {len(updates)}"
+        f" updates and {len(zip_images)} images."
+    )
     return True
   except Exception as e:
-    log(f"Failed sending Telegram digest email: {e}")
+    log(f"Failed sending Telegram ZIP email: {e}")
     return False
+  finally:
+    if os.path.exists(zip_path):
+      try:
+        os.remove(zip_path)
+      except OSError:
+        pass
 
 
 if __name__ == "__main__":
