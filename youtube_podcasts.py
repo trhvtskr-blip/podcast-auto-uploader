@@ -29,11 +29,12 @@ PODCASTS = [
         "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
     },
     {
-        "name": "NewPlaylist",
+        "name": "הקברניט",
         "id_prefix": "NewPlaylist",
         "playlist_url": (
             "https://youtube.com/playlist?list=PLcv3NFnLaZVasCHfk6TUJ57_RM_BnlPHB&si=Go0LfW010CBn0-1y"
         ),
+        "reverse_playlist": False,
         "email": os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO"),
     },
 ]
@@ -454,8 +455,9 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
       " items"
   )
 
+  should_reverse = not is_channel and podcast.get("reverse_playlist", True)
   ordered_entries = (
-      usable_entries if is_channel else list(reversed(usable_entries))
+      list(reversed(usable_entries)) if should_reverse else usable_entries
   )
   primary_entries = ordered_entries[:MAX_LATEST_EPISODES]
   log(f"Checking up to {len(primary_entries)} latest usable episodes")
