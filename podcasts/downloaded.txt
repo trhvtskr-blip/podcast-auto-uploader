@@ -89,3 +89,7 @@ rss:Al_HaMashmaut:Buzzsprout-20105935
 rss:Ori_Melamed:1a17a927-bdd8-4809-a8ef-f9b4c45142a2
 rss:Nadav_Perry:504b68ca-3ae3-46f8-ab26-09d7b0c26ad1
 rss:HaKarnaf:8b9e063e-ee7d-11f1-a53b-fb7bbbd3b668
+rss:Tzemed_Reim:84ad5296-8ef3-4225-b6b5-787397333521
+rss:Al_HaMashmaut:Buzzsprout-20219030
+rss:Al_HaMashmaut:Buzzsprout-20101424
+rss:Limin_Shor:7bdb834d-02b4-418e-8848-cfb72cc430c9
