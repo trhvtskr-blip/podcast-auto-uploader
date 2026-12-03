@@ -1,0 +1,359 @@
+import html
+import os
+import re
+import smtplib
+import time
+from datetime import datetime
+from email.message import EmailMessage
+from bs4 import BeautifulSoup
+import requests
+
+# --- הגדרת ערוצי הטלגרם למעקב ---
+# username = החלק שאחרי t.me/ בקישור לערוץ הציבורי
+CHANNELS = [
+    {"name": "עמית סגל", "username": "amitsegal"},
+    {"name": "ינון מגל", "username": "yinonmagal"},
+    {"name": "יותם זמרי", "username": "YotamZimri"},
+    {"name": "חדשות הפרגוד", "username": "hapargod"},
+]
+
+BASE_DIR = "podcasts"
+HISTORY_FILE = os.path.join(BASE_DIR, "downloaded_telegram.txt")
+MAX_MESSAGES_PER_RUN = 15
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    )
+}
+
+
+def log(msg: str) -> None:
+  print(msg, flush=True)
+
+
+def load_history(path: str = HISTORY_FILE) -> set[str]:
+  os.makedirs(BASE_DIR, exist_ok=True)
+  if not os.path.exists(path):
+    return set()
+  with open(path, "r", encoding="utf-8") as f:
+    return {line.strip() for line in f if line.strip()}
+
+
+def save_history(entry_ids: list[str], path: str = HISTORY_FILE) -> None:
+  if not entry_ids:
+    return
+  os.makedirs(BASE_DIR, exist_ok=True)
+  with open(path, "a", encoding="utf-8") as f:
+    for eid in entry_ids:
+      f.write(f"{eid}\n")
+
+
+def extract_message_html_and_text(msg_div) -> tuple[str, str]:
+  text_el = msg_div.select_one(".tgme_widget_message_text")
+  if not text_el:
+    return "", ""
+
+  # גרסת טקסט גיבוי
+  plain_copy = BeautifulSoup(str(text_el), "html.parser")
+  for br in plain_copy.find_all("br"):
+    br.replace_with("\n")
+  for a in plain_copy.find_all("a", href=True):
+    href = a["href"].strip()
+    label = a.get_text(strip=True)
+    if href and href != label and not href.startswith("tg://"):
+      a.replace_with(f"{label} ({href})")
+  plain_lines = [
+      re.sub(r"[ \t]+", " ", line).strip()
+      for line in plain_copy.get_text().splitlines()
+  ]
+  plain_text = "\n".join(line for line in plain_lines if line).strip()
+
+  # גרסת HTML
+  html_copy = BeautifulSoup(str(text_el), "html.parser")
+  for a in html_copy.find_all("a", href=True):
+    href = a["href"].strip()
+    if href.startswith("http://") or href.startswith("https://"):
+      a["href"] = href
+      a["target"] = "_blank"
+      a["rel"] = "noopener noreferrer"
+      a["style"] = "color: #1a73e8; text-decoration: underline;"
+    elif href.startswith("tg://"):
+      a.replace_with(html.escape(a.get_text()))
+
+  for tag in html_copy.find_all(["script", "style"]):
+    tag.decompose()
+
+  inner_html = "".join(str(child) for child in html_copy.contents).strip()
+  inner_html = re.sub(r"(?:<br\s*/?>\s*){3,}", "<br><br>", inner_html)
+  return inner_html, plain_text
+
+
+def extract_media_info(msg_div) -> dict:
+  photo_url = ""
+  photo_el = msg_div.select_one(".tgme_widget_message_photo_wrap")
+  if photo_el:
+    style_attr = photo_el.get("style") or ""
+    m = re.search(r"background-image\s*:\s*url\(['\"]?(.*?)['\"]?\)", style_attr)
+    if m:
+      photo_url = html.unescape(m.group(1).strip())
+    if not photo_url:
+      img_el = photo_el.select_one("img[src]")
+      if img_el:
+        photo_url = img_el.get("src", "").strip()
+
+  has_video = bool(msg_div.select_one(".tgme_widget_message_video_wrap, video"))
+  has_doc = bool(msg_div.select_one(".tgme_widget_message_document_wrap"))
+  has_voice = bool(msg_div.select_one(".tgme_widget_message_voice_wrap"))
+
+  media_labels = []
+  if photo_url or msg_div.select_one(".tgme_widget_message_photo_wrap"):
+    media_labels.append("תמונה")
+  if has_video:
+    media_labels.append("סרטון")
+  if has_doc:
+    media_labels.append("מסמך/קובץ")
+  if has_voice:
+    media_labels.append("הקלטה קולית")
+
+  return {
+      "photo_url": photo_url,
+      "label": " / ".join(media_labels),
+  }
+
+
+def fetch_channel_updates(
+    channel: dict, history: set[str]
+) -> tuple[list[dict], list[str]]:
+  name = channel["name"]
+  username = channel["username"].lstrip("@").strip()
+  url = f"https://t.me/s/{username}"
+
+  log(f"--- Fetching Telegram channel: {name} ({url}) ---")
+  try:
+    resp = requests.get(url, headers=HEADERS, timeout=30)
+    resp.raise_for_status()
+  except Exception as e:
+    log(f"Failed fetching {name} ({url}): {e}")
+    return [], []
+
+  soup = BeautifulSoup(resp.text, "html.parser")
+  message_boxes = soup.select(".tgme_widget_message")
+
+  if not message_boxes:
+    log(
+        f"No public messages found for {name} (check if username '{username}' is"
+        " exact and public)."
+    )
+    return [], []
+
+  recent_boxes = message_boxes[-MAX_MESSAGES_PER_RUN:]
+  new_updates = []
+  new_ids = []
+
+  for box in recent_boxes:
+    data_post = (box.get("data-post") or "").strip()
+    if not data_post:
+      continue
+
+    entry_id = f"tg:{data_post}"
+    if entry_id in history:
+      continue
+
+    msg_html, plain_text = extract_message_html_and_text(box)
+    media = extract_media_info(box)
+
+    if not plain_text and not media["label"]:
+      continue
+
+    if not plain_text and media["label"]:
+      plain_text = f"[פוסט {media['label']} ללא טקסט]"
+      msg_html = (
+          f"<span style='color:#5f6368;font-style:italic;'>"
+          f"[{html.escape(media['label'])} ללא טקסט]</span>"
+      )
+
+    time_el = box.select_one("time.time")
+    timestamp_str = ""
+    if time_el and time_el.get("datetime"):
+      try:
+        dt = datetime.fromisoformat(time_el["datetime"])
+        timestamp_str = dt.strftime("%d/%m %H:%M")
+      except ValueError:
+        timestamp_str = time_el.get_text(strip=True)
+
+    post_link = f"https://t.me/{data_post}"
+    new_updates.append({
+        "id": entry_id,
+        "channel": name,
+        "time": timestamp_str,
+        "html_text": msg_html,
+        "plain_text": plain_text,
+        "media_label": media["label"],
+        "photo_url": media["photo_url"],
+        "link": post_link,
+    })
+    new_ids.append(entry_id)
+
+  log(f"Found {len(new_updates)} new messages for {name}")
+  return new_updates, new_ids
+
+
+def build_html_email(updates: list[dict], now_str: str) -> str:
+  grouped: dict[str, list[dict]] = {}
+  for item in updates:
+    grouped.setdefault(item["channel"], []).append(item)
+
+  sections_html = []
+  for channel_name, items in grouped.items():
+    cards_html = []
+    for item in items:
+      time_badge = (
+          f"<span style='color:#666;font-size:12px;margin-left:8px;'>"
+          f"{html.escape(item['time'])}</span>"
+          if item["time"]
+          else ""
+      )
+      media_tag = (
+          f"<div style='margin-top:8px;font-size:12px;color:#0b57d0;'>"
+          f"מדיה בפוסט: {html.escape(item['media_label'])}</div>"
+          if item["media_label"]
+          else ""
+      )
+      photo_block = ""
+      if item["photo_url"] and (
+          item["photo_url"].startswith("https://")
+          or item["photo_url"].startswith("http://")
+      ):
+        safe_photo = html.escape(item["photo_url"])
+        photo_block = (
+            f"<div style='margin-top:10px;'>"
+            f"<a href='{html.escape(item['link'])}' target='_blank' "
+            f"rel='noopener noreferrer'>"
+            f"<img src='{safe_photo}' alt='תמונה מהפוסט' "
+            f"style='max-width:100%;height:auto;border-radius:8px;"
+            f"border:1px solid #e0e0e0;'></a></div>"
+        )
+
+      card = f"""
+      <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;
+                  padding:14px 16px;margin-bottom:12px;">
+        <div style="margin-bottom:8px;">{time_badge}</div>
+        <div style="font-size:15px;line-height:1.65;color:#111827;
+                    word-wrap:break-word;">
+          {item['html_text']}
+        </div>
+        {media_tag}
+        {photo_block}
+        <div style="margin-top:10px;font-size:13px;">
+          <a href="{html.escape(item['link'])}" target="_blank"
+             rel="noopener noreferrer"
+             style="color:#1a73e8;text-decoration:none;font-weight:600;">
+            לצפייה בפוסט בטלגרם ←
+          </a>
+        </div>
+      </div>
+      """
+      cards_html.append(card)
+
+    section = f"""
+    <div style="margin-bottom:26px;">
+      <h2 style="margin:0 0 12px 0;padding:8px 12px;background:#eef2ff;
+                 border-right:4px solid #3b82f6;border-radius:6px;
+                 font-size:18px;color:#1e3a8a;">
+        {html.escape(channel_name)} ({len(items)})
+      </h2>
+      {''.join(cards_html)}
+    </div>
+    """
+    sections_html.append(section)
+
+  return f"""<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body dir="rtl" style="margin:0;padding:0;background:#f3f4f6;
+      font-family:Arial,Helvetica,'Noto Sans Hebrew',sans-serif;
+      direction:rtl;text-align:right;">
+  <div style="max-width:680px;margin:0 auto;padding:20px;">
+    <div style="background:#111827;color:#ffffff;padding:16px 20px;
+                border-radius:12px;margin-bottom:20px;">
+      <h1 style="margin:0 0 4px 0;font-size:20px;">
+        עדכוני חדשות מטלגרם ({len(updates)} הודעות)
+      </h1>
+      <div style="font-size:13px;color:#d1d5db;">
+        הופק בתאריך {html.escape(now_str)}
+      </div>
+    </div>
+    {''.join(sections_html)}
+  </div>
+</body>
+</html>"""
+
+
+def send_digest_email(updates: list[dict]) -> bool:
+  sender = (
+      os.environ.get("EMAIL_USER")
+      or os.environ.get("FROM_EMAIL")
+      or os.environ.get("EMAIL_ADDRESS")
+  )
+  password = os.environ.get("EMAIL_PASS") or os.environ.get("EMAIL_PASSWORD")
+  receiver = os.environ.get("TO_EMAIL") or os.environ.get("EMAIL_TO") or sender
+
+  if not sender or not password or not receiver:
+    log("Missing email credentials/recipient in environment variables.")
+    return False
+
+  now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+  msg = EmailMessage()
+  msg["Subject"] = f"עדכוני חדשות מטלגרם ({len(updates)} הודעות) - {now_str}"
+  msg["From"] = sender
+  msg["To"] = receiver
+
+  plain_lines = [f"סיכום עדכוני טלגרם חדשים ({now_str}):", "=" * 45, ""]
+  for item in updates:
+    t = f"[{item['time']}] " if item["time"] else ""
+    plain_lines.append(f"{item['channel']} - {t}{item['plain_text']}")
+    plain_lines.append(f"קישור: {item['link']}\n")
+  msg.set_content("\n".join(plain_lines))
+
+  html_body = build_html_email(updates, now_str)
+  msg.add_alternative(html_body, subtype="html")
+
+  smtp_server = os.environ.get("SMTP_SERVER") or "smtp.gmail.com"
+  smtp_port = int(os.environ.get("SMTP_PORT") or "587")
+
+  try:
+    with smtplib.SMTP(smtp_server, smtp_port, timeout=120) as server:
+      server.starttls()
+      server.login(sender, password)
+      server.send_message(msg)
+    log(f"Successfully sent Telegram HTML digest email with {len(updates)} updates.")
+    return True
+  except Exception as e:
+    log(f"Failed sending Telegram digest email: {e}")
+    return False
+
+
+if __name__ == "__main__":
+  os.makedirs(BASE_DIR, exist_ok=True)
+  history = load_history()
+
+  all_updates = []
+  all_new_ids = []
+
+  for ch in CHANNELS:
+    updates, new_ids = fetch_channel_updates(ch, history)
+    all_updates.extend(updates)
+    all_new_ids.extend(new_ids)
+    time.sleep(1.5)
+
+  if not all_updates:
+    log("No new Telegram updates across all channels.")
+  else:
+    if send_digest_email(all_updates):
+      save_history(all_new_ids)
