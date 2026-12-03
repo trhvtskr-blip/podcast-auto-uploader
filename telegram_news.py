@@ -14,12 +14,12 @@ from bs4 import BeautifulSoup
 import requests
 
 # --- הגדרת ערוצי הטלגרם למעקב ---
-# אם אחד הערוצים לא מחזיר הודעות בלוג, בדוק את הקישור הציבורי שלו (t.me/...) ועדכן את ה-username כאן
+# username = החלק שאחרי t.me/ בקישור לערוץ הציבורי
 CHANNELS = [
     {"name": "עמית סגל", "username": "amitsegal"},
     {"name": "ינון מגל", "username": "yinonmagal"},
-    {"name": "יותם זמרי", "username": "YotamZimri"},
-    {"name": "חדשות הפרגוד", "username": "hapargod"},
+    {"name": "יותם זמרי", "username": "Yotamzimritelegram"},
+    {"name": "חדשות הפרגוד", "username": "Moshepargod"},
 ]
 
 BASE_DIR = "podcasts"
