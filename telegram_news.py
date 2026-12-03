@@ -17,7 +17,7 @@ import requests
 # username = החלק שאחרי t.me/ בקישור לערוץ הציבורי
 CHANNELS = [
     {"name": "עמית סגל", "username": "amitsegal"},
-    {"name": "ינון מגל", "username": "yinonmagal"},
+    {"name": "ינון מגל", "username": "yinonews"},
     {"name": "יותם זמרי", "username": "Yotamzimritelegram"},
     {"name": "חדשות הפרגוד", "username": "Moshepargod"},
 ]
