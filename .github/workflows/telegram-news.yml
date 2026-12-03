@@ -1,0 +1,51 @@
+name: Telegram News Digest
+
+on:
+  schedule:
+    # 4 פעמים ביום לפי שעון ישראל (חורף UTC+2): 08:00, 13:00, 18:00, 22:30
+    - cron: "0 6,11,16 * * *"
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  telegram-news-job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4
+
+      - name: Run telegram_news.py
+        env:
+          PYTHONUNBUFFERED: "1"
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+        run: python3 telegram_news.py
+
+      - name: Commit Telegram history
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git pull --rebase || true
+          git add podcasts/downloaded_telegram.txt || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Update Telegram history"
+            git push
+          else
+            echo "No changes"
+          fi
