@@ -93,3 +93,5 @@ rss:Tzemed_Reim:84ad5296-8ef3-4225-b6b5-787397333521
 rss:Al_HaMashmaut:Buzzsprout-20219030
 rss:Al_HaMashmaut:Buzzsprout-20101424
 rss:Limin_Shor:7bdb834d-02b4-418e-8848-cfb72cc430c9
+rss:Al_HaMashmaut:Buzzsprout-20219986
+rss:Gadi_Taub:050852b2-c645-4346-b8d2-847c474038f6
