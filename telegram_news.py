@@ -16,7 +16,7 @@ import requests
 # --- הגדרת ערוצי הטלגרם למעקב ---
 CHANNELS = [
     {"name": "עמית סגל", "username": "amitsegal"},
-    {"name": "ינון מגל", "username": "yinonmagal"},
+    {"name": "ינון מגל", "username": "yinonews"},
     {"name": "יותם זמרי", "username": "Yotamzimritelegram"},
     {"name": "חדשות הפרגוד", "username": "Moshepargod"},
 ]
