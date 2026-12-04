@@ -228,3 +228,7 @@ tg:Moshepargod/79105
 tg:Moshepargod/79106
 tg:Moshepargod/79107
 tg:Moshepargod/79108
+tg:amitsegal/67986
+tg:amitsegal/67987
+tg:Yotamzimritelegram/10691
+tg:Moshepargod/79109
