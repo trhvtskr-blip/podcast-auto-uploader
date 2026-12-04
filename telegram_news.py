@@ -21,6 +21,8 @@ CHANNELS = [
     {"name": "חדשות הפרגוד", "username": "Moshepargod"},
     {"name": "תמיר מורג", "username": "tamirmorag14"},
     {"name": "שלמה פילבר", "username": "filbers"},
+    {"name": "הימין הלא מתנצל של הצל", "username": "TheBigBadShadow"},
+    {"name": "אריאל כהנא", "username": "Ariel_Kahana"},
 ]
 
 CHANNEL_ACCENTS = {
@@ -30,6 +32,8 @@ CHANNEL_ACCENTS = {
     "חדשות הפרגוד": "#6a1b9a",
     "תמיר מורג": "#c25900",
     "שלמה פילבר": "#00695c",
+    "הימין הלא מתנצל של הצל": "#8e24aa",
+    "אריאל כהנא": "#1565c0",
 }
 
 CHANNEL_ANCHORS = {
@@ -39,6 +43,8 @@ CHANNEL_ANCHORS = {
     "חדשות הפרגוד": "sec-moshepargod",
     "תמיר מורג": "sec-tamirmorag14",
     "שלמה פילבר": "sec-filbers",
+    "הימין הלא מתנצל של הצל": "sec-thebigbadshadow",
+    "אריאל כהנא": "sec-ariel-kahana",
 }
 
 BASE_DIR = "podcasts"
@@ -46,9 +52,7 @@ HISTORY_FILE = os.path.join(BASE_DIR, "downloaded_telegram.txt")
 MAX_MESSAGES_PER_RUN = 150
 MAX_PAGES_PER_CHANNEL = 6
 ONLY_FROM_START_OF_DAY = False
-DOWNLOAD_VIDEOS = True
-MAX_VIDEO_BYTES = 12 * 1024 * 1024  # מגבלת 12MB לסרטון בודד
-MAX_ZIP_BYTES = 18 * 1024 * 1024    # שמירה מתחת למגבלת הגודל של Gmail
+MAX_ZIP_BYTES = 18 * 1024 * 1024  # שמירה מתחת למגבלת הגודל של Gmail
 LOCAL_TZ = ZoneInfo("Asia/Jerusalem")
 
 HEADERS = {
@@ -155,7 +159,6 @@ def extract_message_content(msg_div) -> dict:
 
 def extract_media_info(msg_div) -> dict:
   photo_urls: list[str] = []
-  video_urls: list[str] = []
 
   for photo_el in msg_div.select(".tgme_widget_message_photo_wrap"):
     url = ""
@@ -170,18 +173,7 @@ def extract_media_info(msg_div) -> dict:
     if url and url not in photo_urls:
       photo_urls.append(url)
 
-  for vid_el in msg_div.select("video"):
-    src = (vid_el.get("src") or "").strip()
-    if src and src not in video_urls:
-      video_urls.append(src)
-    for src_tag in vid_el.select("source[src]"):
-      s_url = (src_tag.get("src") or "").strip()
-      if s_url and s_url not in video_urls:
-        video_urls.append(s_url)
-
-  has_video = bool(
-      video_urls or msg_div.select_one(".tgme_widget_message_video_wrap, video")
-  )
+  has_video = bool(msg_div.select_one(".tgme_widget_message_video_wrap, video"))
   has_doc = bool(msg_div.select_one(".tgme_widget_message_document_wrap"))
   has_voice = bool(msg_div.select_one(".tgme_widget_message_voice_wrap"))
 
@@ -197,8 +189,6 @@ def extract_media_info(msg_div) -> dict:
 
   return {
       "photo_urls": photo_urls,
-      "video_urls": video_urls,
-      "has_video": has_video,
       "label": " / ".join(media_labels),
   }
 
@@ -216,7 +206,7 @@ def parse_message_local_dt(msg_div) -> datetime | None:
     return None
 
 
-def guess_ext(url: str, content_type: str, default_ext: str) -> str:
+def guess_image_ext(url: str, content_type: str) -> str:
   ct = (content_type or "").split(";")[0].strip().lower()
   ext_map = {
       "image/jpeg": ".jpg",
@@ -224,9 +214,6 @@ def guess_ext(url: str, content_type: str, default_ext: str) -> str:
       "image/png": ".png",
       "image/webp": ".webp",
       "image/gif": ".gif",
-      "video/mp4": ".mp4",
-      "video/webm": ".webm",
-      "video/quicktime": ".mov",
   }
   if ct in ext_map:
     return ext_map[ct]
@@ -236,30 +223,19 @@ def guess_ext(url: str, content_type: str, default_ext: str) -> str:
     return guessed
 
   path_ext = os.path.splitext(urlparse(url).path)[1].lower()
-  if path_ext in {
-      ".jpg",
-      ".jpeg",
-      ".png",
-      ".webp",
-      ".gif",
-      ".mp4",
-      ".webm",
-      ".mov",
-  }:
+  if path_ext in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
     return ".jpg" if path_ext == ".jpeg" else path_ext
 
-  return default_ext
+  return ".jpg"
 
 
-def download_media_for_zip(updates: list[dict]) -> dict[str, bytes]:
-  zip_media: dict[str, bytes] = {}
+def download_images_for_zip(updates: list[dict]) -> dict[str, bytes]:
+  zip_images: dict[str, bytes] = {}
   total_bytes_so_far = 0
   img_counter = 0
-  vid_counter = 0
 
   for item in updates:
     item["local_images"] = []
-    item["local_videos"] = []
     safe_post_id = re.sub(r"[^A-Za-z0-9_-]+", "_", item["id"])
 
     for raw_url in item.get("photo_urls") or []:
@@ -282,66 +258,19 @@ def download_media_for_zip(updates: list[dict]) -> dict[str, bytes]:
           continue
 
         img_counter += 1
-        ext = guess_ext(raw_url, content_type, ".jpg")
+        ext = guess_image_ext(raw_url, content_type)
         zip_member_path = f"images/{img_counter:02d}_{safe_post_id}{ext}"
-        zip_media[zip_member_path] = data
+        zip_images[zip_member_path] = data
         total_bytes_so_far += len(data)
         item["local_images"].append(zip_member_path)
       except Exception as e:
         log(f"Failed downloading image ({raw_url}): {e}")
 
-    if DOWNLOAD_VIDEOS:
-      for raw_url in item.get("video_urls") or []:
-        if total_bytes_so_far >= MAX_ZIP_BYTES:
-          log("Reached MAX_ZIP_BYTES budget; skipping remaining videos.")
-          break
-        if not (
-            raw_url.startswith("https://") or raw_url.startswith("http://")
-        ):
-          continue
-        try:
-          with requests.get(
-              raw_url, headers=HEADERS, stream=True, timeout=45
-          ) as resp:
-            resp.raise_for_status()
-            content_type = resp.headers.get("Content-Type", "")
-            if content_type and not content_type.lower().startswith("video/"):
-              continue
-
-            chunks = []
-            vid_bytes = 0
-            skipped = False
-            for chunk in resp.iter_content(chunk_size=65536):
-              if not chunk:
-                continue
-              vid_bytes += len(chunk)
-              if (
-                  vid_bytes > MAX_VIDEO_BYTES
-                  or (total_bytes_so_far + vid_bytes) > MAX_ZIP_BYTES
-              ):
-                log(f"Skipping video ({raw_url}): size budget limit.")
-                skipped = True
-                break
-              chunks.append(chunk)
-
-            if skipped or vid_bytes < 1000:
-              continue
-
-            vid_counter += 1
-            ext = guess_ext(raw_url, content_type, ".mp4")
-            zip_member_path = f"videos/{vid_counter:02d}_{safe_post_id}{ext}"
-            blob = b"".join(chunks)
-            zip_media[zip_member_path] = blob
-            total_bytes_so_far += len(blob)
-            item["local_videos"].append(zip_member_path)
-        except Exception as e:
-          log(f"Failed downloading video ({raw_url}): {e}")
-
   log(
-      f"Downloaded {img_counter} images and {vid_counter} videos "
+      f"Downloaded {len(zip_images)} images "
       f"({total_bytes_so_far / (1024 * 1024):.1f} MB) for ZIP archive."
   )
-  return zip_media
+  return zip_images
 
 
 def fetch_channel_updates(
@@ -446,10 +375,7 @@ def fetch_channel_updates(
         "quote_html": content["quote_html"],
         "media_label": media["label"],
         "photo_urls": media["photo_urls"],
-        "video_urls": media["video_urls"],
-        "has_video": media["has_video"],
         "local_images": [],
-        "local_videos": [],
         "link": post_link,
     })
     new_ids.append(entry_id)
@@ -501,14 +427,6 @@ def build_html_email(updates: list[dict], now_str: str) -> str:
               f"</a>"
           )
 
-      video_blocks = []
-      for vid_path in item.get("local_videos") or []:
-        safe_vid = html.escape(vid_path)
-        video_blocks.append(
-            f"<div class='video-wrap'><video class='msg-video' controls"
-            f" preload='metadata' src='{safe_vid}'></video></div>"
-        )
-
       quote_block = ""
       if item.get("quote_author") or item.get("quote_html"):
         q_author = (
@@ -527,12 +445,9 @@ def build_html_email(updates: list[dict], now_str: str) -> str:
             f"{q_author}{q_body}</div>"
         )
 
-      show_badge = bool(item.get("media_label")) and (
-          not photo_blocks and not video_blocks
-      )
       media_badge = (
           f"<span class='media-tag'>{html.escape(item['media_label'])}</span>"
-          if show_badge
+          if item.get("media_label") and not photo_blocks
           else ""
       )
 
@@ -545,7 +460,6 @@ def build_html_email(updates: list[dict], now_str: str) -> str:
       bubble = f"""
       <article class="tg-bubble">
         {''.join(photo_blocks)}
-        {''.join(video_blocks)}
         {quote_block}
         {body_block}
         {media_badge}
@@ -665,11 +579,11 @@ def build_html_email(updates: list[dict], now_str: str) -> str:
     max-width: 86%;
     box-shadow: 0 1px 2px rgba(15, 20, 25, 0.14);
   }}
-  .photo-link, .video-wrap {{
+  .photo-link {{
     display: block;
     margin: 2px 0 8px;
   }}
-  .msg-photo, .msg-video {{
+  .msg-photo {{
     display: block;
     max-width: 100%;
     max-height: 460px;
@@ -770,9 +684,7 @@ def send_digest_email(updates: list[dict], now_local: datetime) -> bool:
     log("Missing email credentials/recipient in environment variables.")
     return False
 
-  zip_media = download_media_for_zip(updates)
-  img_count = sum(1 for k in zip_media if k.startswith("images/"))
-  vid_count = sum(1 for k in zip_media if k.startswith("videos/"))
+  zip_images = download_images_for_zip(updates)
 
   now_str = now_local.strftime("%d/%m/%Y %H:%M")
   file_stamp = now_local.strftime("%Y-%m-%d_%H-%M")
@@ -783,8 +695,6 @@ def send_digest_email(updates: list[dict], now_local: datetime) -> bool:
     plain_lines.append(f"{item['channel']} - {t}{item['plain_text']}")
     if item.get("local_images"):
       plain_lines.append(f"תמונות בזיפ: {', '.join(item['local_images'])}")
-    if item.get("local_videos"):
-      plain_lines.append(f"סרטונים בזיפ: {', '.join(item['local_videos'])}")
     plain_lines.append(f"קישור: {item['link']}\n")
   plain_body = "\n".join(plain_lines)
 
@@ -796,8 +706,8 @@ def send_digest_email(updates: list[dict], now_local: datetime) -> bool:
   with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
     zf.writestr(f"telegram_news_{file_stamp}.html", html_body.encode("utf-8"))
     zf.writestr(f"telegram_news_{file_stamp}.txt", plain_body.encode("utf-8"))
-    for member_path, media_bytes in zip_media.items():
-      zf.writestr(member_path, media_bytes)
+    for img_member_path, img_bytes in zip_images.items():
+      zf.writestr(img_member_path, img_bytes)
 
   msg = EmailMessage()
   msg["Subject"] = f"עדכוני חדשות מטלגרם ({len(updates)} הודעות) - {now_str}"
@@ -805,9 +715,9 @@ def send_digest_email(updates: list[dict], now_local: datetime) -> bool:
   msg["To"] = receiver
   msg.set_content(
       f"מצורף קובץ ZIP עם {len(updates)} עדכוני חדשות חדשים מטלגרם ({now_str})"
-      f", {img_count} תמונות ו-{vid_count} סרטונים.\n"
+      f" ו-{len(zip_images)} תמונות.\n"
       "בתוך הקובץ תמצא גרסת HTML מעוצבת בסגנון טלגרם, גרסת טקסט (TXT)"
-      " ותיקיות images/ ו-videos/."
+      " ותיקיית images/."
   )
 
   with open(zip_path, "rb") as f:
@@ -828,7 +738,7 @@ def send_digest_email(updates: list[dict], now_local: datetime) -> bool:
       server.send_message(msg)
     log(
         f"Successfully sent Telegram ZIP ({zip_filename}) with {len(updates)}"
-        f" updates, {img_count} images, and {vid_count} videos."
+        f" updates and {len(zip_images)} images."
     )
     return True
   except Exception as e:
