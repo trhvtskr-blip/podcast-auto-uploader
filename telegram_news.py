@@ -16,9 +16,11 @@ import requests
 # --- הגדרת ערוצי הטלגרם למעקב ---
 CHANNELS = [
     {"name": "עמית סגל", "username": "amitsegal"},
-    {"name": "ינון מגל", "username": "yinonmagal"},
+    {"name": "ינון מגל", "username": "yinonews"},
     {"name": "יותם זמרי", "username": "Yotamzimritelegram"},
     {"name": "חדשות הפרגוד", "username": "Moshepargod"},
+    {"name": "תמיר מורג", "username": "tamirmorag14"},
+    {"name": "שלמה פילבר", "username": "filbers"},
 ]
 
 CHANNEL_ACCENTS = {
@@ -26,22 +28,27 @@ CHANNEL_ACCENTS = {
     "ינון מגל": "#0088cc",
     "יותם זמרי": "#2e7d32",
     "חדשות הפרגוד": "#6a1b9a",
+    "תמיר מורג": "#c25900",
+    "שלמה פילבר": "#00695c",
 }
 
 CHANNEL_ANCHORS = {
     "עמית סגל": "sec-amitsegal",
-    "ינון מגל": "sec-yinonmagal",
+    "ינון מגל": "sec-yinonews",
     "יותם זמרי": "sec-yotamzimri",
     "חדשות הפרגוד": "sec-moshepargod",
+    "תמיר מורג": "sec-tamirmorag14",
+    "שלמה פילבר": "sec-filbers",
 }
 
 BASE_DIR = "podcasts"
 HISTORY_FILE = os.path.join(BASE_DIR, "downloaded_telegram.txt")
 MAX_MESSAGES_PER_RUN = 150
 MAX_PAGES_PER_CHANNEL = 6
-ONLY_FROM_START_OF_DAY = False  # מסתמך על היסטוריה ולא חותך לפי תחילת היום
+ONLY_FROM_START_OF_DAY = False
 DOWNLOAD_VIDEOS = True
-MAX_VIDEO_BYTES = 25 * 1024 * 1024  # מגבלת 25MB לסרטון בודד
+MAX_VIDEO_BYTES = 12 * 1024 * 1024  # מגבלת 12MB לסרטון בודד
+MAX_ZIP_BYTES = 18 * 1024 * 1024    # שמירה מתחת למגבלת הגודל של Gmail
 LOCAL_TZ = ZoneInfo("Asia/Jerusalem")
 
 HEADERS = {
@@ -246,6 +253,7 @@ def guess_ext(url: str, content_type: str, default_ext: str) -> str:
 
 def download_media_for_zip(updates: list[dict]) -> dict[str, bytes]:
   zip_media: dict[str, bytes] = {}
+  total_bytes_so_far = 0
   img_counter = 0
   vid_counter = 0
 
@@ -255,6 +263,8 @@ def download_media_for_zip(updates: list[dict]) -> dict[str, bytes]:
     safe_post_id = re.sub(r"[^A-Za-z0-9_-]+", "_", item["id"])
 
     for raw_url in item.get("photo_urls") or []:
+      if total_bytes_so_far >= MAX_ZIP_BYTES:
+        break
       if not (
           raw_url.startswith("https://") or raw_url.startswith("http://")
       ):
@@ -265,6 +275,8 @@ def download_media_for_zip(updates: list[dict]) -> dict[str, bytes]:
         data = resp.content
         if not data or len(data) < 200:
           continue
+        if total_bytes_so_far + len(data) > MAX_ZIP_BYTES:
+          continue
         content_type = resp.headers.get("Content-Type", "")
         if content_type and not content_type.lower().startswith("image/"):
           continue
@@ -273,12 +285,16 @@ def download_media_for_zip(updates: list[dict]) -> dict[str, bytes]:
         ext = guess_ext(raw_url, content_type, ".jpg")
         zip_member_path = f"images/{img_counter:02d}_{safe_post_id}{ext}"
         zip_media[zip_member_path] = data
+        total_bytes_so_far += len(data)
         item["local_images"].append(zip_member_path)
       except Exception as e:
         log(f"Failed downloading image ({raw_url}): {e}")
 
     if DOWNLOAD_VIDEOS:
       for raw_url in item.get("video_urls") or []:
+        if total_bytes_so_far >= MAX_ZIP_BYTES:
+          log("Reached MAX_ZIP_BYTES budget; skipping remaining videos.")
+          break
         if not (
             raw_url.startswith("https://") or raw_url.startswith("http://")
         ):
@@ -293,35 +309,37 @@ def download_media_for_zip(updates: list[dict]) -> dict[str, bytes]:
               continue
 
             chunks = []
-            total_bytes = 0
-            too_large = False
+            vid_bytes = 0
+            skipped = False
             for chunk in resp.iter_content(chunk_size=65536):
               if not chunk:
                 continue
-              total_bytes += len(chunk)
-              if total_bytes > MAX_VIDEO_BYTES:
-                log(
-                    f"Skipping video ({raw_url}): exceeds"
-                    f" {MAX_VIDEO_BYTES // (1024 * 1024)}MB limit."
-                )
-                too_large = True
+              vid_bytes += len(chunk)
+              if (
+                  vid_bytes > MAX_VIDEO_BYTES
+                  or (total_bytes_so_far + vid_bytes) > MAX_ZIP_BYTES
+              ):
+                log(f"Skipping video ({raw_url}): size budget limit.")
+                skipped = True
                 break
               chunks.append(chunk)
 
-            if too_large or total_bytes < 1000:
+            if skipped or vid_bytes < 1000:
               continue
 
             vid_counter += 1
             ext = guess_ext(raw_url, content_type, ".mp4")
             zip_member_path = f"videos/{vid_counter:02d}_{safe_post_id}{ext}"
-            zip_media[zip_member_path] = b"".join(chunks)
+            blob = b"".join(chunks)
+            zip_media[zip_member_path] = blob
+            total_bytes_so_far += len(blob)
             item["local_videos"].append(zip_member_path)
         except Exception as e:
           log(f"Failed downloading video ({raw_url}): {e}")
 
   log(
-      f"Downloaded {img_counter} images and {vid_counter} videos for ZIP"
-      " archive."
+      f"Downloaded {img_counter} images and {vid_counter} videos "
+      f"({total_bytes_so_far / (1024 * 1024):.1f} MB) for ZIP archive."
   )
   return zip_media
 
