@@ -23,6 +23,7 @@ CHANNELS = [
     {"name": "שלמה פילבר", "username": "filbers"},
     {"name": "הימין הלא מתנצל של הצל", "username": "TheBigBadShadow"},
     {"name": "אריאל כהנא", "username": "Ariel_Kahana"},
+    {"name": "אלי ציפורי", "username": "Eli_tsipori"},
 ]
 
 CHANNEL_ACCENTS = {
@@ -34,6 +35,7 @@ CHANNEL_ACCENTS = {
     "שלמה פילבר": "#00695c",
     "הימין הלא מתנצל של הצל": "#8e24aa",
     "אריאל כהנא": "#1565c0",
+    "אלי ציפורי": "#b71c1c",
 }
 
 CHANNEL_ANCHORS = {
@@ -45,6 +47,7 @@ CHANNEL_ANCHORS = {
     "שלמה פילבר": "sec-filbers",
     "הימין הלא מתנצל של הצל": "sec-thebigbadshadow",
     "אריאל כהנא": "sec-ariel-kahana",
+    "אלי ציפורי": "sec-eli-tsipori",
 }
 
 BASE_DIR = "podcasts"
