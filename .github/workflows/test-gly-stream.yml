@@ -10,23 +10,26 @@ jobs:
       - name: Install ffmpeg + jq
         run: sudo apt-get update && sudo apt-get install -y ffmpeg jq curl
 
-      - name: Find real Galei Israel URL from Radio-Browser
-        id: find
+      - name: Find ALL Galei Israel candidates
         run: |
-          echo "=== Searching Radio-Browser ==="
-          curl -s "https://de1.api.radio-browser.info/json/stations/search?name=Galei%20Israel&hidebroken=true&order=votes&reverse=true" -o stations.json
-          cat stations.json | jq -r '.[0:5] | .[] | "\(.name) | \(.url_resolved) | votes:\(.votes)"'
-          URL=$(jq -r '.[0].url_resolved' stations.json)
-          echo "FOUND_URL=$URL" >> $GITHUB_ENV
-          echo "Found: $URL"
+          echo "=== Search 94fm ==="
+          curl -s "https://de1.api.radio-browser.info/json/stations/search?name=94fm&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
+          echo "=== Search Galei ==="
+          curl -s "https://de1.api.radio-browser.info/json/stations/search?name=Galei&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
+          echo "=== Search gly ==="
+          curl -s "https://de1.api.radio-browser.info/json/stations/search?name=gly&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
+          echo "=== Search by country Israel, filter ==="
+          curl -s "https://de1.api.radio-browser.info/json/stations/bycountry/Israel?hidebroken=true&order=votes&reverse=true&limit=100" | jq -r '.[] | select(.name | test("galei|גלי|94fm|94FM"; "i")) | "\(.name) | \(.url_resolved)"'
 
-      - name: Test 10s audio capture
+      - name: Save best URL and test it
         run: |
-          echo "Testing: $FOUND_URL"
-          curl -I -m 15 "$FOUND_URL" || echo "HTTP check failed, trying ffmpeg anyway"
-          ffmpeg -y -timeout 15000000 -i "$FOUND_URL" -t 10 -vn -acodec libmp3lame -ab 64k test_gly.mp3 || echo "FFMPEG FAILED"
+          curl -s "https://de1.api.radio-browser.info/json/stations/bycountry/Israel?hidebroken=true&order=votes&reverse=true&limit=100" -o all.json
+          URL=$(jq -r '[.[] | select(.name | test("galei|גלי|94fm"; "i"))][0].url_resolved // empty' all.json)
+          echo "FOUND: [$URL]"
+          if [ -z "$URL" ] || [ "$URL" = "null" ]; then echo "❌ STILL NOT FOUND - check log above"; exit 0; fi
+          echo "Testing: $URL"
+          ffmpeg -y -timeout 15000000 -i "$URL" -t 10 -vn -acodec libmp3lame -ab 64k test_gly.mp3 || echo "FFMPEG FAILED"
           ls -lh test_gly.mp3 || echo "NO FILE"
-          test -s test_gly.mp3 && echo "✅ SUCCESS - file has audio" || echo "❌ EMPTY"
 
       - name: Upload test file
         if: always()
