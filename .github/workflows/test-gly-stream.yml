@@ -10,22 +10,21 @@ jobs:
       - name: Install ffmpeg + jq
         run: sudo apt-get update && sudo apt-get install -y ffmpeg jq curl
 
-      - name: Find ALL Galei Israel candidates
+      - name: Find ONLY Galei Israel - not Zahal
         run: |
-          echo "=== Search 94fm ==="
-          curl -s "https://de1.api.radio-browser.info/json/stations/search?name=94fm&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
-          echo "=== Search Galei ==="
-          curl -s "https://de1.api.radio-browser.info/json/stations/search?name=Galei&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
-          echo "=== Search gly ==="
-          curl -s "https://de1.api.radio-browser.info/json/stations/search?name=gly&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
+          curl -s "https://de1.api.radio-browser.info/json/stations/bycountry/Israel?hidebroken=true&order=votes&reverse=true&limit=200" -o all.json
+          echo "=== ALL Galei - without Zahal ==="
+          jq -r '.[] | select(.name | test("galei|גלי|galey"; "i")) | select(.name | test("zahal|tzahal|צה"; "i") | not) | "\(.name) | \(.url_resolved)"' all.json
+          echo "=== 94fm ==="
+          jq -r '.[] | select(.name | test("94fm"; "i")) | "\(.name) | \(.url_resolved)"' all.json
 
-      - name: Save best URL and test it
+      - name: Test Galei Israel only
         run: |
-          curl -s "https://de1.api.radio-browser.info/json/stations/bycountry/Israel?hidebroken=true&order=votes&reverse=true&limit=100" -o all.json
-          URL=$(jq -r '[.[] | select(.name | test("galei|גלי|94fm"; "i"))][0].url_resolved // empty' all.json)
-          echo "FOUND: [$URL]"
-          if [ -z "$URL" ] || [ "$URL" = "null" ]; then echo "❌ STILL NOT FOUND"; exit 0; fi
+          curl -s "https://de1.api.radio-browser.info/json/stations/bycountry/Israel?hidebroken=true&order=votes&reverse=true&limit=200" -o all.json
+          URL=$(jq -r '[.[] | select(.name | test("galei|גלי|galey|94fm"; "i")) | select(.name | test("zahal|tzahal|צה"; "i") | not)][0].url_resolved // empty' all.json)
+          echo "FOUND GLY: [$URL]"
+          if [ -z "$URL" ] || [ "$URL" = "null" ]; then echo "❌ לא מצא גלי ישראל - תשלח צילום של השלב הקודם"; exit 0; fi
           ffmpeg -y -timeout 15000000 -i "$URL" -t 10 -vn -acodec libmp3lame -ab 64k test_gly.mp3 || echo "FFMPEG FAILED"
           ls -lh test_gly.mp3
           ffprobe test_gly.mp3 2>&1 | grep Duration
-          test -s test_gly.mp3 && echo "✅ SUCCESS - יש אודיו!" || echo "❌ EMPTY"
+          test -s test_gly.mp3 && echo "✅ SUCCESS - גלי ישראל עובד!" || echo "❌ EMPTY"
