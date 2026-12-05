@@ -1,0 +1,16 @@
+name: Test Galei Israel Stream
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-stream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Test 10s audio capture
+        run: |
+          ffmpeg -y -i "https://gly.shidur.net/galey-israel/galey_israel/playlist.m3u8" -t 10 -vn -acodec libmp3lame -ab 64k test_gly.mp3
+          ls -lh test_gly.mp3
