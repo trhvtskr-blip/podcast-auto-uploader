@@ -7,10 +7,26 @@ jobs:
   test-stream:
     runs-on: ubuntu-latest
     steps:
-      - name: Debug DNS and HTTP reachability
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg curl dnsutils
+
+      - name: Diagnose stream
         run: |
-          getent hosts gly.shidur.net || true
-          nslookup gly.shidur.net || true
-          nslookup gly.shidur.net 1.1.1.1 || true
-          curl -I -m 10 -L "https://gly.shidur.net/galey-israel/galey_israel/playlist.m3u8" || true
-          curl -I -m 10 -L "https://www.gly.co.il/" || true
+          echo "=== DNS ==="
+          nslookup gly.shidur.net || echo "DNS FAILED"
+          echo "=== HTTP ==="
+          curl -I -m 15 "https://gly.shidur.net/galey-israel/galey_israel/playlist.m3u8" || echo "HTTP FAILED"
+
+      - name: Test 10s audio capture
+        run: |
+          ffmpeg -y -timeout 15000000 -i "https://gly.shidur.net/galey-israel/galey_israel/playlist.m3u8" -t 10 -vn -acodec libmp3lame -ab 64k test_gly.mp3 || echo "FFMPEG FAILED - check URL"
+          ls -lh test_gly.mp3 || echo "NO FILE CREATED"
+          test -s test_gly.mp3 && echo "OK - file has data" || echo "EMPTY FILE"
+
+      - name: Upload test file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test_gly
+          path: test_gly.mp3
+          if-no-files-found: warn
