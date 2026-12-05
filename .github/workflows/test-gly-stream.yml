@@ -18,23 +18,14 @@ jobs:
           curl -s "https://de1.api.radio-browser.info/json/stations/search?name=Galei&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
           echo "=== Search gly ==="
           curl -s "https://de1.api.radio-browser.info/json/stations/search?name=gly&hidebroken=true" | jq -r '.[] | "\(.name) | \(.url_resolved)"'
-          echo "=== Search by country Israel, filter ==="
-          curl -s "https://de1.api.radio-browser.info/json/stations/bycountry/Israel?hidebroken=true&order=votes&reverse=true&limit=100" | jq -r '.[] | select(.name | test("galei|גלי|94fm|94FM"; "i")) | "\(.name) | \(.url_resolved)"'
 
       - name: Save best URL and test it
         run: |
           curl -s "https://de1.api.radio-browser.info/json/stations/bycountry/Israel?hidebroken=true&order=votes&reverse=true&limit=100" -o all.json
           URL=$(jq -r '[.[] | select(.name | test("galei|גלי|94fm"; "i"))][0].url_resolved // empty' all.json)
           echo "FOUND: [$URL]"
-          if [ -z "$URL" ] || [ "$URL" = "null" ]; then echo "❌ STILL NOT FOUND - check log above"; exit 0; fi
-          echo "Testing: $URL"
+          if [ -z "$URL" ] || [ "$URL" = "null" ]; then echo "❌ STILL NOT FOUND"; exit 0; fi
           ffmpeg -y -timeout 15000000 -i "$URL" -t 10 -vn -acodec libmp3lame -ab 64k test_gly.mp3 || echo "FFMPEG FAILED"
-          ls -lh test_gly.mp3 || echo "NO FILE"
-
-      - name: Upload test file
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test_gly
-          path: test_gly.mp3
-          if-no-files-found: warn
+          ls -lh test_gly.mp3
+          ffprobe test_gly.mp3 2>&1 | grep Duration
+          test -s test_gly.mp3 && echo "✅ SUCCESS - יש אודיו!" || echo "❌ EMPTY"
