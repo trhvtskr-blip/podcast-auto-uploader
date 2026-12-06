@@ -2,8 +2,8 @@ name: Record Galei Israel - Censor Ads - Email Zips
 
 on:
   schedule:
-    - cron: '0 6 * * 0-4'
-    - cron: '0 8 * * 0-4'
+    - cron: '0 5 * * 0-4'
+    - cron: '0 7 * * 0-4'
   workflow_dispatch:
 
 jobs:
@@ -13,17 +13,36 @@ jobs:
       - name: Install
         run: sudo apt-get update && sudo apt-get install -y ffmpeg zip python3-pip && pip install pydub
 
-      - name: Record
+      - name: Record until fixed end + Trim to program only
         run: |
           URL="https://cdn.cybercdn.live/Galei_Israel/Live/icecast.audio"
-          if [ "${{ github.event.schedule }}" = "0 6 * * 0-4" ]; then
-            DURATION=3600; NAME=sharon_gal
+          # שרון גל: רוצים רק 08:00-09:00 ישראל = 06:00-07:00 UTC
+          # פתחי וזמרי: רוצים רק 10:00-12:00 ישראל = 08:00-10:00 UTC
+          if [ "${{ github.event.schedule }}" = "0 5 * * 0-4" ]; then
+            NAME=sharon_gal; END_HOUR_UTC=7; START_HOUR_UTC=6
           else
-            DURATION=7200; NAME=patehi_zamri
+            NAME=patehi_zamri; END_HOUR_UTC=10; START_HOUR_UTC=8
           fi
-          echo "DURATION=$DURATION" >> $GITHUB_ENV
           echo "NAME=$NAME" >> $GITHUB_ENV
-          ffmpeg -y -timeout 15000000 -i "$URL" -t $DURATION -vn -acodec libmp3lame -ab 64k raw.mp3
+          START_EPOCH=$(date -u +%s)
+          # חישוב עד מתי להקליט - עד סוף התוכנית
+          TODAY=$(date -u +%Y-%m-%d)
+          END_EPOCH=$(date -u -d "$TODAY $END_HOUR_UTC:00:00" +%s)
+          # אם כבר עברנו את סוף התוכנית (איחור גדול), הקלט שעה בכל מקרה
+          if [ $END_EPOCH -le $START_EPOCH ]; then END_EPOCH=$((START_EPOCH + 3600)); fi
+          DURATION=$((END_EPOCH - START_EPOCH))
+          echo "Recording $DURATION sec until end"
+          ffmpeg -y -timeout 15000000 -i "$URL" -t $DURATION -vn -acodec libmp3lame -ab 64k raw_full.mp3
+          # חיתוך: להשאיר רק מההתחלה האמיתית של התוכנית
+          START_TARGET=$(date -u -d "$TODAY $START_HOUR_UTC:00:00" +%s)
+          if [ $START_EPOCH -lt $START_TARGET ]; then
+            OFFSET=$((START_TARGET - START_EPOCH))
+            echo "Trimming first $OFFSET sec (Deah Kodem / before program)"
+            ffmpeg -y -ss $OFFSET -i raw_full.mp3 -acodec libmp3lame -ab 64k raw.mp3
+          else
+            echo "Started after program start, no trim"
+            cp raw_full.mp3 raw.mp3
+          fi
           ls -lh raw.mp3
 
       - name: Censor Ads - best effort
@@ -33,8 +52,7 @@ jobs:
 
       - name: Split 4:15 + Zip by 5 + Email
         env:
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
         run: |
           mkdir -p tracks
@@ -61,8 +79,8 @@ jobs:
                   for t in chunk:
                       zf.write(t, os.path.basename(t))
               msg = MIMEMultipart()
-              msg['From'] = os.environ['EMAIL_FROM']
-              msg['To'] = os.environ['EMAIL_TO']
+              msg['From'] = os.environ['EMAIL_USER']
+              msg['To'] = os.environ['EMAIL_USER']
               msg['Subject'] = f"{name} - {today} - חלק {z//5+1}"
               part = MIMEBase('application', 'zip')
               part.set_payload(open(zip_name,'rb').read())
@@ -70,7 +88,7 @@ jobs:
               part.add_header('Content-Disposition', f'attachment; filename={zip_name}')
               msg.attach(part)
               s = smtplib.SMTP_SSL('smtp.gmail.com', 465)
-              s.login(os.environ['EMAIL_FROM'], os.environ['EMAIL_PASS'])
+              s.login(os.environ['EMAIL_USER'], os.environ['EMAIL_PASS'])
               s.send_message(msg)
               s.quit()
               print(f"Sent {zip_name}")
