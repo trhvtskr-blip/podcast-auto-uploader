@@ -16,8 +16,8 @@ jobs:
       - name: Record until fixed end + Trim to program only
         run: |
           URL="https://cdn.cybercdn.live/Galei_Israel/Live/icecast.audio"
-          # שרון גל: רוצים רק 08:00-09:00 ישראל = 06:00-07:00 UTC
-          # פתחי וזמרי: רוצים רק 10:00-12:00 ישראל = 08:00-10:00 UTC
+          # שרון גל: רק 08:00-09:00 ישראל = 06:00-07:00 UTC
+          # פתחי וזמרי: רק 10:00-12:00 ישראל = 08:00-10:00 UTC
           if [ "${{ github.event.schedule }}" = "0 5 * * 0-4" ]; then
             NAME=sharon_gal; END_HOUR_UTC=7; START_HOUR_UTC=6
           else
@@ -25,35 +25,28 @@ jobs:
           fi
           echo "NAME=$NAME" >> $GITHUB_ENV
           START_EPOCH=$(date -u +%s)
-          # חישוב עד מתי להקליט - עד סוף התוכנית
           TODAY=$(date -u +%Y-%m-%d)
           END_EPOCH=$(date -u -d "$TODAY $END_HOUR_UTC:00:00" +%s)
-          # אם כבר עברנו את סוף התוכנית (איחור גדול), הקלט שעה בכל מקרה
           if [ $END_EPOCH -le $START_EPOCH ]; then END_EPOCH=$((START_EPOCH + 3600)); fi
           DURATION=$((END_EPOCH - START_EPOCH))
           echo "Recording $DURATION sec until end"
           ffmpeg -y -timeout 15000000 -i "$URL" -t $DURATION -vn -acodec libmp3lame -ab 64k raw_full.mp3
-          # חיתוך: להשאיר רק מההתחלה האמיתית של התוכנית
           START_TARGET=$(date -u -d "$TODAY $START_HOUR_UTC:00:00" +%s)
           if [ $START_EPOCH -lt $START_TARGET ]; then
             OFFSET=$((START_TARGET - START_EPOCH))
-            echo "Trimming first $OFFSET sec (Deah Kodem / before program)"
+            echo "Trimming first $OFFSET sec"
             ffmpeg -y -ss $OFFSET -i raw_full.mp3 -acodec libmp3lame -ab 64k raw.mp3
           else
-            echo "Started after program start, no trim"
             cp raw_full.mp3 raw.mp3
           fi
           ls -lh raw.mp3
 
-      - name: Censor Ads - best effort
+      - name: Censor Ads
         run: |
           ffmpeg -y -i raw.mp3 -af "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.5, loudnorm=I=-16:TP=-1.5:LRA=11" cleaned.mp3
           ls -lh cleaned.mp3
 
-      - name: Split 4:15 + Zip by 5 + Email
-        env:
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+      - name: Split 4:15
         run: |
           mkdir -p tracks
           DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 cleaned.mp3 | cut -d. -f1)
@@ -63,6 +56,20 @@ jobs:
             ffmpeg -y -ss $START -t 255 -i cleaned.mp3 -acodec libmp3lame -ab 64k "tracks/track_$(printf %02d $i).mp3" -loglevel error
             START=$((START + 240))
           done
+          ls -lh tracks/
+
+      - name: Upload as backup - 1 day only
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}-backup
+          path: tracks/
+          retention-days: 1
+
+      - name: Zip by 5 + Email
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+        run: |
           python3 << 'PY'
           import os, glob, zipfile, smtplib
           from email.mime.multipart import MIMEMultipart
