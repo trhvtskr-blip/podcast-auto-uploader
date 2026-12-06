@@ -96,3 +96,5 @@ rss:Limin_Shor:7bdb834d-02b4-418e-8848-cfb72cc430c9
 rss:Al_HaMashmaut:Buzzsprout-20219986
 rss:Gadi_Taub:050852b2-c645-4346-b8d2-847c474038f6
 rss:Al_HaMashmaut:Buzzsprout-20112850
+rss:Gadi_Taub:1272078b-f96c-40e9-ae43-abab085c0507
+rss:HaKarnaf:395bca9a-f0cc-11f1-b177-732914cb2ac2
