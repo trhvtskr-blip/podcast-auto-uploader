@@ -103,3 +103,6 @@ rss:Al_HaMashmaut:Buzzsprout-20220079
 rss:Al_HaMashmaut:Buzzsprout-20161844
 rss:Gadi_Taub:cfb298be-9a78-4953-92cb-d8ff2cb109d5
 rss:HaKarnaf:db8f1f9e-f1b0-11f1-bbe2-b768537247d5
+rss:Tzemed_Reim:e8aeab4c-f51d-4d23-965c-f3dcdcb339d5
+rss:Al_HaMashmaut:Buzzsprout-20218278
+rss:Gadi_Taub:42a1f034-db16-4632-ad34-53733f766100
