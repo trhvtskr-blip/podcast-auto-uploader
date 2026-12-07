@@ -1,0 +1,186 @@
+steps:
+  - name: 'python:3.11-slim'
+    entrypoint: 'bash'
+    secretEnv: ['EMAIL_USER', 'EMAIL_PASS']
+    args:
+      - '-c'
+      - |
+        set -e
+
+        apt-get update && apt-get install -y --no-install-recommends ffmpeg git
+        pip install --no-cache-dir faster-whisper
+
+        SCHEDULE_VAL="${_SCHEDULE_TYPE:-morning}"
+        if [ "$SCHEDULE_VAL" = "morning" ]; then
+          PROGRAM_NAME="Sharon_Gal"
+          START_TIME="08:00:00"
+          END_TIME="09:00:00"
+        else
+          PROGRAM_NAME="Pathi_and_Zamri"
+          START_TIME="10:00:00"
+          END_TIME="12:00:00"
+        fi
+
+        TODAY_DATE=$(TZ="Asia/Jerusalem" date +"%Y-%m-%d")
+        NOW_SEC=$(TZ="Asia/Jerusalem" date -d "$TODAY_DATE $(TZ="Asia/Jerusalem" date +%H:%M:%S)" +%s)
+        START_SEC=$(TZ="Asia/Jerusalem" date -d "$TODAY_DATE $START_TIME" +%s)
+        END_SEC=$(TZ="Asia/Jerusalem" date -d "$TODAY_DATE $END_TIME" +%s)
+
+        if [ "$NOW_SEC" -lt "$START_SEC" ]; then
+          WAIT_SEC=$((START_SEC - NOW_SEC))
+          echo "Waiting ${WAIT_SEC}s until ${START_TIME} IST for ${PROGRAM_NAME}..."
+          sleep "$WAIT_SEC"
+          NOW_SEC=$(TZ="Asia/Jerusalem" date -d "$TODAY_DATE $(TZ="Asia/Jerusalem" date +%H:%M:%S)" +%s)
+        fi
+
+        if [ "$NOW_SEC" -ge "$END_SEC" ]; then
+          echo "Current time is already past ${END_TIME} IST. Nothing to record."
+          exit 0
+        fi
+
+        DURATION_SEC=$((END_SEC - NOW_SEC))
+        RAW_FILE="raw_${PROGRAM_NAME}_${TODAY_DATE}.mp3"
+        CLEAN_FILE="clean_${PROGRAM_NAME}_${TODAY_DATE}.mp3"
+        NORM_FILE="norm_${PROGRAM_NAME}_${TODAY_DATE}.mp3"
+        WORK_DIR="tracks_${PROGRAM_NAME}_${TODAY_DATE}"
+        ZIP_FILE="${PROGRAM_NAME}_${TODAY_DATE}.zip"
+
+        echo "Recording ${PROGRAM_NAME} for ${DURATION_SEC} seconds..."
+        ffmpeg -y -i "https://cdn.cybercdn.live/Galei_Israel/Live/icecast.audio" \
+          -t "$DURATION_SEC" -c:a libmp3lame -q:a 4 "$RAW_FILE"
+
+        python3 - << 'EOF'
+        import os
+        import subprocess
+        from faster_whisper import WhisperModel
+
+        raw_file = os.environ["RAW_FILE"]
+        clean_file = os.environ["CLEAN_FILE"]
+
+        ad_keywords = [
+            "פרסומת", "פרסומות", "חסות", "בחסות", "להזמנות", "חייגו",
+            "כוכבית", "נקודה נקודה", "סניפים", "מבצע", "הנחה", "אחריות",
+            "קופון", "להצטרפות", "התקשרו", "דוט קום", "dot com", "www"
+        ]
+
+        model = WhisperModel("base", device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(raw_file, language="he", vad_filter=True)
+
+        keep_intervals = []
+        for seg in segments:
+            text_lower = seg.text.strip().lower()
+            is_ad = any(kw.lower() in text_lower for kw in ad_keywords)
+            if not is_ad and (seg.end - seg.start) > 0.2:
+                keep_intervals.append((seg.start, seg.end))
+
+        if not keep_intervals:
+            subprocess.run(["cp", raw_file, clean_file], check=True)
+        else:
+            merged = []
+            for start, end in sorted(keep_intervals):
+                if not merged or start > merged[-1][1] + 1.0:
+                    merged.append([start, end])
+                else:
+                    merged[-1][1] = max(merged[-1][1], end)
+
+            filter_parts = []
+            concat_inputs = []
+            for idx, (s, e) in enumerate(merged):
+                filter_parts.append(
+                    f"[0:a]atrim=start={s:.3f}:end={e:.3f},asetpts=PTS-STARTPTS[a{idx}]"
+                )
+                concat_inputs.append(f"[a{idx}]")
+
+            filter_complex = (
+                ";".join(filter_parts)
+                + f";{''.join(concat_inputs)}concat=n={len(merged)}:v=0:a=1[outa]"
+            )
+
+            cmd = [
+                "ffmpeg", "-y", "-i", raw_file,
+                "-filter_complex", filter_complex,
+                "-map", "[outa]",
+                "-c:a", "libmp3lame", "-q:a", "4",
+                clean_file
+            ]
+            subprocess.run(cmd, check=True)
+        EOF
+
+        ffmpeg -y -i "$CLEAN_FILE" \
+          -af "loudnorm=I=-16:TP=-1.5:LRA=11" \
+          -c:a libmp3lame -q:a 4 "$NORM_FILE"
+
+        mkdir -p "$WORK_DIR"
+        ffmpeg -y -i "$NORM_FILE" \
+          -f segment -segment_time 255 -c copy \
+          "${WORK_DIR}/${PROGRAM_NAME}_${TODAY_DATE}_part_%03d.mp3"
+
+        python3 - << 'EOF'
+        import os
+        import smtplib
+        import zipfile
+        from email.message import EmailMessage
+
+        work_dir = os.environ["WORK_DIR"]
+        zip_file = os.environ["ZIP_FILE"]
+        program_name = os.environ["PROGRAM_NAME"]
+        today_date = os.environ["TODAY_DATE"]
+        email_user = os.environ["EMAIL_USER"]
+        email_pass = os.environ["EMAIL_PASS"]
+
+        files = sorted(
+            f for f in os.listdir(work_dir)
+            if f.lower().endswith(".mp3")
+        )
+
+        with zipfile.ZipFile(zip_file, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fname in files:
+                zf.write(os.path.join(work_dir, fname), arcname=fname)
+
+        msg = EmailMessage()
+        msg["Subject"] = f"Galei Israel - {program_name} ({today_date})"
+        msg["From"] = email_user
+        msg["To"] = email_user
+        msg.set_content(
+            f"Recording complete for {program_name} on {today_date}.\n"
+            f"Total split tracks (04:15 each): {len(files)}"
+        )
+
+        with open(zip_file, "rb") as f:
+            msg.add_attachment(
+                f.read(),
+                maintype="application",
+                subtype="zip",
+                filename=zip_file,
+            )
+
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+            smtp.login(email_user, email_pass)
+            smtp.send_message(msg)
+
+        print(f"Sent {zip_file} with {len(files)} tracks to {email_user}")
+        EOF
+    env:
+      - 'RAW_FILE=raw.mp3'
+      - 'CLEAN_FILE=clean.mp3'
+      - 'NORM_FILE=norm.mp3'
+      - 'WORK_DIR=tracks'
+      - 'ZIP_FILE=output.zip'
+      - 'PROGRAM_NAME=Galei_Israel'
+      - 'TODAY_DATE=2026-01-01'
+
+substitutions:
+  _SCHEDULE_TYPE: 'morning'
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/EMAIL_USER/versions/latest
+      env: 'EMAIL_USER'
+    - versionName: projects/$PROJECT_ID/secrets/EMAIL_PASS/versions/latest
+      env: 'EMAIL_PASS'
+
+options:
+  machineType: 'E2_HIGHCPU_8'
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: '10800s'
