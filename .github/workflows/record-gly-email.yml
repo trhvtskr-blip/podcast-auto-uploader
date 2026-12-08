@@ -1,9 +1,9 @@
-name: Record Galei Israel - Censor Ads - Email Zips
+name: Record Galei Israel - Email Zips
 
 on:
   schedule:
-    - cron: '0 5 * * 0-4'
-    - cron: '0 7 * * 0-4'
+    - cron: '30 5 * * 0-4'
+    - cron: '30 7 * * 0-4'
   workflow_dispatch:
 
 jobs:
@@ -13,50 +13,67 @@ jobs:
       - name: Install
         run: sudo apt-get update && sudo apt-get install -y ffmpeg zip python3-pip && pip install pydub
 
-      - name: Record until fixed end + Trim to program only
+      - name: Record with 30 min buffer + Trim to program only
         run: |
           URL="https://cdn.cybercdn.live/Galei_Israel/Live/icecast.audio"
-          # שרון גל: רק 08:00-09:00 ישראל = 06:00-07:00 UTC
-          # פתחי וזמרי: רק 10:00-12:00 ישראל = 08:00-10:00 UTC
-          if [ "${{ github.event.schedule }}" = "0 5 * * 0-4" ]; then
-            NAME=sharon_gal; END_HOUR_UTC=7; START_HOUR_UTC=6
+          # שרון גל: 08:00-09:00 ישראל = 06:00-07:00 UTC, ג'וב מתחיל 07:30 ישראל
+          # פתחי וזמרי: 10:00-12:00 ישראל = 08:00-10:00 UTC, ג'וב מתחיל 09:30 ישראל
+          if [ "${{ github.event.schedule }}" = "30 5 * * 0-4" ]; then
+            NAME=sharon_gal; END_HOUR_UTC=7; START_HOUR_UTC=6; EXPECTED=3600
           else
-            NAME=patehi_zamri; END_HOUR_UTC=10; START_HOUR_UTC=8
+            NAME=patehi_zamri; END_HOUR_UTC=10; START_HOUR_UTC=8; EXPECTED=7200
           fi
           echo "NAME=$NAME" >> $GITHUB_ENV
+          echo "EXPECTED=$EXPECTED" >> $GITHUB_ENV
           START_EPOCH=$(date -u +%s)
           TODAY=$(date -u +%Y-%m-%d)
           END_EPOCH=$(date -u -d "$TODAY $END_HOUR_UTC:00:00" +%s)
-          if [ $END_EPOCH -le $START_EPOCH ]; then END_EPOCH=$((START_EPOCH + 3600)); fi
-          DURATION=$((END_EPOCH - START_EPOCH))
-          echo "Recording $DURATION sec until end"
-          ffmpeg -y -timeout 15000000 -i "$URL" -t $DURATION -vn -acodec libmp3lame -ab 64k raw_full.mp3
           START_TARGET=$(date -u -d "$TODAY $START_HOUR_UTC:00:00" +%s)
+          echo "=== LOG ==="
+          echo "Schedule: ${{ github.event.schedule }}"
+          echo "Program: $NAME"
+          echo "Expected: $EXPECTED sec"
+          echo "Job started UTC: $(date -u)"
+          echo "Job started Israel: $(TZ=Asia/Jerusalem date)"
+          echo "START_EPOCH=$START_EPOCH START_TARGET=$START_TARGET END_EPOCH=$END_EPOCH"
+          if [ $END_EPOCH -le $START_EPOCH ]; then
+            echo "WARNING: END already passed, manual run - recording full $EXPECTED sec from now"
+            END_EPOCH=$((START_EPOCH + EXPECTED))
+            START_TARGET=$START_EPOCH
+          fi
+          DURATION=$((END_EPOCH - START_EPOCH))
+          echo "Recording DURATION=$DURATION sec until end"
+          if [ $START_EPOCH -gt $START_TARGET ]; then
+            echo "WARNING: Job started late, missed beginning by $((START_EPOCH - START_TARGET)) sec"
+          fi
+          ffmpeg -y -timeout 15000000 -i "$URL" -t $DURATION -vn -acodec libmp3lame -ab 64k raw_full.mp3
+          echo "--- After ffmpeg ---"
+          ffprobe -v error -show_entries format=duration -of csv=p=0 raw_full.mp3 || true
+          ls -lh raw_full.mp3
           if [ $START_EPOCH -lt $START_TARGET ]; then
             OFFSET=$((START_TARGET - START_EPOCH))
-            echo "Trimming first $OFFSET sec"
+            echo "Trimming first $OFFSET sec of buffer, sending only from program start"
             ffmpeg -y -ss $OFFSET -i raw_full.mp3 -acodec libmp3lame -ab 64k raw.mp3
           else
             cp raw_full.mp3 raw.mp3
           fi
+          echo "--- Final file ---"
+          ffprobe -v error -show_entries format=duration -of csv=p=0 raw.mp3 || true
           ls -lh raw.mp3
 
-      - name: Censor Ads
-        run: |
-          ffmpeg -y -i raw.mp3 -af "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.5, loudnorm=I=-16:TP=-1.5:LRA=11" cleaned.mp3
-          ls -lh cleaned.mp3
-
-      - name: Split 4:15
+      - name: Split 4:00 + 1 sec overlap
         run: |
           mkdir -p tracks
-          DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 cleaned.mp3 | cut -d. -f1)
+          DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 raw.mp3 | cut -d. -f1)
+          echo "LOG: raw.mp3 duration=$DURATION sec, expected=$EXPECTED sec"
           i=0; START=0
           while [ $START -lt $DURATION ]; do
             i=$((i+1))
-            ffmpeg -y -ss $START -t 255 -i cleaned.mp3 -acodec libmp3lame -ab 64k "tracks/track_$(printf %02d $i).mp3" -loglevel error
+            ffmpeg -y -ss $START -t 241 -i raw.mp3 -acodec libmp3lame -ab 64k "tracks/track_$(printf %02d $i).mp3" -loglevel error
             START=$((START + 240))
           done
           ls -lh tracks/
+          echo "LOG: created $(ls tracks/ | wc -l) tracks"
 
       - name: Zip by 5 + Email
         env:
