@@ -58,13 +58,6 @@ jobs:
           done
           ls -lh tracks/
 
-      - name: Upload as backup - 1 day only
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.NAME }}-backup
-          path: tracks/
-          retention-days: 1
-
       - name: Zip by 5 + Email
         env:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
