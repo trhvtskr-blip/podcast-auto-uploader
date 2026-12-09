@@ -110,3 +110,5 @@ rss:HaKarnaf:6bf7d49c-f24a-11f1-8e2e-93e2a8acabf0
 rss:Nadav_Perry:2d8ca220-f07d-4dbd-98c2-dbaf74c1c1ef
 rss:Al_HaMashmaut:Buzzsprout-20153041
 rss:Ori_Melamed:ff55d54e-8dfe-4a0a-911c-3be65c0639b5
+rss:Gadi_Taub:4bc7fba0-4428-434f-ab10-381bf2cd46c7
+rss:HaKarnaf:33b01f38-f356-11f1-b873-a3fa4a3ea0fd
