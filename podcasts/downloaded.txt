@@ -114,3 +114,7 @@ rss:Gadi_Taub:4bc7fba0-4428-434f-ab10-381bf2cd46c7
 rss:HaKarnaf:33b01f38-f356-11f1-b873-a3fa4a3ea0fd
 rss:Al_HaMashmaut:Buzzsprout-20220129
 rss:Al_HaMashmaut:Buzzsprout-20247873
+rss:Nadav_Perry:05551070-3d1a-4b94-98d5-f6476e3e65bf
+rss:Gadi_Taub:4bbc8196-f06a-4918-8857-f5c7bba2deb3
+rss:HaKarnaf:4989d584-f42c-11f1-906f-4359d68797dd
+rss:Limin_Shor:e81a3f60-b506-4daf-8010-ad23fea876b7
