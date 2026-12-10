@@ -1,10 +1,16 @@
 name: Record Galei Israel - Email Zips
 
 on:
-  schedule:
-    - cron: '30 5 * * 0-4'
-    - cron: '30 7 * * 0-4'
   workflow_dispatch:
+    inputs:
+      program:
+        description: 'Which program to record'
+        required: true
+        default: 'sharon_gal'
+        type: choice
+        options:
+          - sharon_gal
+          - patehi_zamri
 
 jobs:
   record:
@@ -18,7 +24,7 @@ jobs:
           URL="https://cdn.cybercdn.live/Galei_Israel/Live/icecast.audio"
           # שרון גל: 08:00-09:00 ישראל = 06:00-07:00 UTC, ג'וב מתחיל 07:30 ישראל
           # פתחי וזמרי: 10:00-12:00 ישראל = 08:00-10:00 UTC, ג'וב מתחיל 09:30 ישראל
-          if [ "${{ github.event.schedule }}" = "30 5 * * 0-4" ]; then
+          if [ "${{ inputs.program }}" = "sharon_gal" ]; then
             NAME=sharon_gal; END_HOUR_UTC=7; START_HOUR_UTC=6; EXPECTED=3600
           else
             NAME=patehi_zamri; END_HOUR_UTC=10; START_HOUR_UTC=8; EXPECTED=7200
@@ -30,7 +36,7 @@ jobs:
           END_EPOCH=$(date -u -d "$TODAY $END_HOUR_UTC:00:00" +%s)
           START_TARGET=$(date -u -d "$TODAY $START_HOUR_UTC:00:00" +%s)
           echo "=== LOG ==="
-          echo "Schedule: ${{ github.event.schedule }}"
+          echo "Program input: ${{ inputs.program }}"
           echo "Program: $NAME"
           echo "Expected: $EXPECTED sec"
           echo "Job started UTC: $(date -u)"
