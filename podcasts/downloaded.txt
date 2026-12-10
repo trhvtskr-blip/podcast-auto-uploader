@@ -118,3 +118,6 @@ rss:Nadav_Perry:05551070-3d1a-4b94-98d5-f6476e3e65bf
 rss:Gadi_Taub:4bbc8196-f06a-4918-8857-f5c7bba2deb3
 rss:HaKarnaf:4989d584-f42c-11f1-906f-4359d68797dd
 rss:Limin_Shor:e81a3f60-b506-4daf-8010-ad23fea876b7
+rss:Tzemed_Reim:1355314f-9e6e-4539-881c-fa820a698361
+rss:Al_HaMashmaut:Buzzsprout-20235359
+rss:Ori_Melamed:8145c276-8992-453b-92ed-14a58054bb87
