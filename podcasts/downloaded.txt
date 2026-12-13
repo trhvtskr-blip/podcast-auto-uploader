@@ -126,3 +126,6 @@ rss:Al_HaMashmaut:Buzzsprout-20161880
 rss:Al_HaMashmaut:Buzzsprout-20127261
 rss:Gadi_Taub:f5612073-8253-4dda-941f-7d38ab81dd8a
 rss:HaKarnaf:3d6dde36-f67e-11f1-9d20-6f97e9ab7ea9
+rss:Tzemed_Reim:4c72fa61-f4ef-4481-96f6-8a80f085202d
+rss:Al_HaMashmaut:Buzzsprout-20265323
+rss:Al_HaMashmaut:Buzzsprout-20220231
