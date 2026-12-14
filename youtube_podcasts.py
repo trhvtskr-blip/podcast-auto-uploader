@@ -51,10 +51,8 @@ AUDIO_BITRATE = "128k"
 MAX_LATEST_EPISODES = 2
 MAX_FALLBACK_SCAN = 10
 
-
 def log(msg: str) -> None:
   print(msg, flush=True)
-
 
 def sanitize_filename(name: str) -> str:
   if not name:
@@ -63,7 +61,6 @@ def sanitize_filename(name: str) -> str:
   cleaned = re.sub(r"\s+", " ", cleaned).strip()
   return cleaned[:120] or "episode"
 
-
 def load_downloaded(path: str = DOWNLOADED_FILE) -> set[str]:
   os.makedirs(BASE_DIR, exist_ok=True)
   if not os.path.exists(path):
@@ -71,12 +68,10 @@ def load_downloaded(path: str = DOWNLOADED_FILE) -> set[str]:
   with open(path, "r", encoding="utf-8") as f:
     return {line.strip() for line in f if line.strip()}
 
-
 def save_downloaded(entry_id: str, path: str = DOWNLOADED_FILE) -> None:
   os.makedirs(BASE_DIR, exist_ok=True)
   with open(path, "a", encoding="utf-8") as f:
     f.write(f"{entry_id}\n")
-
 
 def cleanup_cookies_file(path: str = COOKIES_FILE) -> None:
   if path and os.path.exists(path):
@@ -84,7 +79,6 @@ def cleanup_cookies_file(path: str = COOKIES_FILE) -> None:
       os.remove(path)
     except OSError:
       pass
-
 
 def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
   opts = {
@@ -94,12 +88,17 @@ def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
       "skip_download": skip_download,
       "ignoreerrors": True,
       "js_runtimes": {"node": {}, "deno": {}},
-      "remote_components": ["ejs:github"],
+      "remote_components": ["ejs:git" + "hub"],
+      "extractor_args": {
+          "youtube": {
+              "player_client": ["android", "ios"],
+              "player_skip": ["configs"],
+          }
+      },
   }
   if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
     opts["cookiefile"] = COOKIES_FILE
   return opts
-
 
 def normalize_source_url(url: str, is_channel: bool = False) -> str:
   clean_url = (url or "").strip()
@@ -112,7 +111,6 @@ def normalize_source_url(url: str, is_channel: bool = False) -> str:
   ):
     return f"{base_no_query}/videos"
   return clean_url
-
 
 def get_audio_duration(filepath: str) -> float:
   res = subprocess.run(
@@ -137,7 +135,6 @@ def get_audio_duration(filepath: str) -> float:
     return float(res.stdout.strip())
   except ValueError:
     return 0.0
-
 
 def split_audio_to_chunks(
     input_audio: str, work_dir: str, podcast_name: str, episode_title: str
@@ -194,7 +191,6 @@ def split_audio_to_chunks(
   log(f"Created {len(chunks)} MP3 chunks")
   return chunks
 
-
 def create_grouped_zips(
     chunks: list[str], work_dir: str, podcast_name: str, episode_title: str
 ) -> list[str]:
@@ -232,7 +228,6 @@ def create_grouped_zips(
     zip_paths.append(zip_path)
 
   return zip_paths
-
 
 def send_zip_email(
     podcast_name: str,
@@ -295,7 +290,6 @@ def send_zip_email(
     log(f"Failed sending email ({group_idx}/{total_groups}): {e}")
     return False
 
-
 def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
   if raw_audio and os.path.exists(raw_audio):
     try:
@@ -318,7 +312,6 @@ def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
       os.rmdir(work_dir)
     except OSError:
       pass
-
 
 def download_youtube_audio(video_url: str, base_path: str) -> str | None:
   output_template = base_path + ".%(ext)s"
@@ -344,7 +337,6 @@ def download_youtube_audio(video_url: str, base_path: str) -> str | None:
     return mp3_file
   return None
 
-
 def is_usable_entry(entry: dict) -> bool:
   if not isinstance(entry, dict):
     return False
@@ -355,7 +347,6 @@ def is_usable_entry(entry: dict) -> bool:
   if title in {"[private video]", "[deleted video]"}:
     return False
   return True
-
 
 def download_and_send_youtube(
     entry: dict, podcast_name: str, custom_to: str | None = None
@@ -407,7 +398,6 @@ def download_and_send_youtube(
   finally:
     cleanup_work_dir(raw_audio, work_dir)
 
-
 def try_entry(
     entry: dict,
     pod_name: str,
@@ -430,7 +420,6 @@ def try_entry(
     return "sent"
 
   return "failed"
-
 
 def process_podcast(podcast: dict, downloaded: set[str]) -> None:
   pod_name = podcast["name"]
@@ -478,7 +467,6 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
     )
     for entry in fallback_entries:
       try_entry(entry, pod_name, id_prefix, downloaded, podcast.get("email"))
-
 
 if __name__ == "__main__":
   os.makedirs(BASE_DIR, exist_ok=True)
