@@ -31,6 +31,7 @@ RSS_FEEDS = {
     "Limin_Shor": "https://anchor.fm/s/11846571c/podcast/rss",
     "Besalon_Shel_Sharon": "https://feed.podbean.com/sharongaloffice/feed.xml",
     "Hayda": "https://feeds.megaphone.fm/POLTD6860225458",
+    "HaKoteret": "https://www.omnycontent.com/d/playlist/de0f04c1-f777-4661-b029-af6d01426cad/026b5414-4254-4038-9761-af7a00e8707e/30c4e768-7d14-4c98-bb13-af7a00e87095/podcast.rss",
 }
 
 HEADERS = {
