@@ -1,8 +1,11 @@
 import os
 import re
+import json
 import smtplib
 import subprocess
 import traceback
+import urllib.request
+import urllib.error
 import zipfile
 from email.message import EmailMessage
 import yt_dlp
@@ -51,6 +54,13 @@ AUDIO_BITRATE = "128k"
 MAX_LATEST_EPISODES = 2
 MAX_FALLBACK_SCAN = 10
 
+PIPED_INSTANCES = [
+    "https://pipedapi.kavin.rocks",
+    "https://pipedapi-libre.kavin.rocks",
+    "https://pipedapi.adminforge.de",
+    "https://pipedapi.leptons.xyz",
+]
+
 def log(msg: str) -> None:
   print(msg, flush=True)
 
@@ -73,6 +83,21 @@ def save_downloaded(entry_id: str, path: str = DOWNLOADED_FILE) -> None:
   with open(path, "a", encoding="utf-8") as f:
     f.write(f"{entry_id}\n")
 
+def maybe_write_cookies_file() -> str | None:
+  cookies_text = os.environ.get("YOUTUBE_COOKIES") or ""
+  cookies_text = cookies_text.strip()
+  if not cookies_text:
+    return None
+  # אם הסוד הוא קובץ עוגיות מלא, שמור אותו
+  if "youtube.com" not in cookies_text and "HTTP" not in cookies_text:
+    return None
+  path = os.path.join(BASE_DIR, "cookies.txt")
+  os.makedirs(BASE_DIR, exist_ok=True)
+  with open(path, "w", encoding="utf-8") as f:
+    f.write(cookies_text)
+  log("Using cookies file from YOUTUBE_COOKIES")
+  return path
+
 def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False, player_client: str = "android") -> dict:
   opts = {
       "quiet": quiet,
@@ -91,6 +116,9 @@ def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False, player_cl
           }
       },
   }
+  cookie_path = maybe_write_cookies_file()
+  if cookie_path:
+    opts["cookiefile"] = cookie_path
   return opts
 
 def normalize_source_url(url: str, is_channel: bool = False) -> str:
@@ -306,9 +334,63 @@ def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
     except OSError:
       pass
 
+def try_piped_download(video_id: str, base_path: str) -> str | None:
+  for instance in PIPED_INSTANCES:
+    try:
+      api_url = f"{instance}/streams/{video_id}"
+      log(f"Trying Piped: {instance} for {video_id}")
+      req = urllib.request.Request(
+          api_url,
+          headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+      )
+      with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+      audio_streams = data.get("audioStreams") or []
+      if not audio_streams:
+        log(f"Piped {instance}: no audio streams")
+        continue
+      audio_streams.sort(key=lambda x: x.get("bitrate", 0) or 0, reverse=True)
+      audio_url = audio_streams[0].get("url")
+      if not audio_url:
+        continue
+      log(f"Piped found audio bitrate {audio_streams[0].get('bitrate')} from {instance}")
+      tmp_path = base_path + ".tmp_audio"
+      req2 = urllib.request.Request(
+          audio_url, headers={"User-Agent": "Mozilla/5.0"}
+      )
+      with urllib.request.urlopen(req2, timeout=120) as r2, open(tmp_path, "wb") as out:
+        while True:
+          chunk = r2.read(1024 * 256)
+          if not chunk:
+            break
+          out.write(chunk)
+      if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) < 10000:
+        continue
+      mp3_file = base_path + ".mp3"
+      res = subprocess.run(
+          ["ffmpeg", "-y", "-i", tmp_path, "-c:a", "libmp3lame", "-b:a", "128k", mp3_file],
+          stdout=subprocess.PIPE,
+          stderr=subprocess.PIPE,
+          encoding="utf-8",
+          errors="replace",
+      )
+      try:
+        os.remove(tmp_path)
+      except OSError:
+        pass
+      if res.returncode == 0 and os.path.exists(mp3_file) and os.path.getsize(mp3_file) > 0:
+        log(f"MP3 ready via Piped {instance}")
+        return mp3_file
+    except Exception as e:
+      log(f"Piped {instance} failed: {e}")
+      continue
+  return None
+
 def download_youtube_audio(video_url: str, base_path: str) -> str | None:
+  video_id = ""
+  if "v=" in video_url:
+    video_id = video_url.split("v=")[-1].split("&")[0].strip()
   output_template = base_path + ".%(ext)s"
-  # tv קודם - בדרך כלל עובר את חסימת הבוט, אחריו ios / android / web
   for client in ["tv", "ios", "android", "web"]:
     log(f"Trying download with client: {client} for {video_url}")
     ydl_opts = get_base_ydl_opts(quiet=False, skip_download=False, player_client=client)
@@ -337,6 +419,12 @@ def download_youtube_audio(video_url: str, base_path: str) -> str | None:
           os.remove(tmp)
         except OSError:
           pass
+  # אם כל הלקוחות של יוטיוב נחסמו, מנסה דרך שרת Piped
+  if video_id:
+    log(f"All yt-dlp clients blocked, trying Piped fallback for {video_id}")
+    piped_result = try_piped_download(video_id, base_path)
+    if piped_result:
+      return piped_result
   return None
 
 def is_usable_entry(entry: dict) -> bool:
