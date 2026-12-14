@@ -1,46 +1,52 @@
 
+import os
 import re
+import html
 import json
+import mimetypes
+from urllib.parse import urlparse, unquote
+from pathlib import Path
+
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
 
-BASE = "https://jewishstatus.com"
+# ==========================================
+# הגדרות
+# ==========================================
 
-PROFILE = (
-    BASE
-    + "/profile/%D7%94%D7%A1%D7%98%D7%98%D7%95%D7%A1"
-    + "-%D7%A9%D7%9C-%D7%95%D7%95%D7%9C%D7%95%D7%95%D7%90"
+PROFILE_URL = (
+    "https://jewishstatus.com/profile/"
+    "%D7%94%D7%A1%D7%98%D7%98%D7%95%D7%A1-%D7%A9%D7%9C-%D7%95%D7%95%D7%9C%D7%95%D7%95%D7%90"
 )
 
-POSTS = {
-    "טקסט": BASE + "/c/" + "הסטטוס-של-וועלווא"
-    + "?post=0dc9211c-81c6-42d2-9485-ed74fc9dcd1f",
+POST_URLS = [
+    "https://jewishstatus.com/c/הסטטוס-של-וועלווא"
+    "?post=0dc9211c-81c6-42d2-9485-ed74fc9dcd1f",
 
-    "תמונה": BASE + "/c/" + "הסטטוס-של-וועלווא"
-    + "?post=dd963c0b-4d7f-4ba2-ac7f-ea6f9d6e3a51",
+    "https://jewishstatus.com/c/הסטטוס-של-וועלווא"
+    "?post=dd963c0b-4d7f-4ba2-ac7f-ea6f9d6e3a51",
 
-    "סרטון": BASE + "/c/" + "הסטטוס-של-וועלווא"
-    + "?post=380dcdd2-6333-43c0-8561-31ca62daf77f",
-}
+    "https://jewishstatus.com/c/הסטטוס-של-וועלווא"
+    "?post=380dcdd2-6333-43c0-8561-31ca62daf77f",
+]
+
+OUTPUT_DIR = Path("downloads")
+OUTPUT_DIR.mkdir(exist_ok=True)
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                  "AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
+    "User-Agent": (
+        "Mozilla/5.0 (Linux; Android 13) "
+        "AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,"
+              "application/xml;q=0.9,*/*;q=0.8",
 }
 
 session = requests.Session()
 session.headers.update(HEADERS)
 
-KEYWORDS = [
-    "video", "mp4", "media", "storage",
-    "signedurl", "publicurl", "download",
-    "getpublicurl", "createSignedUrl",
-    "stage", "status", "creator", "post",
-    "content_url", "media_url", "video_url"
-]
-
-seen_files = set()
+found_urls = set()
+checked_files = set()
 
 
 def title(text):
@@ -49,198 +55,255 @@ def title(text):
     print("=" * 65)
 
 
-def safe_get(url):
+def get_page(url):
     try:
-        return session.get(url, timeout=25)
-    except Exception as e:
-        print("שגיאת חיבור:", str(e))
-        return None
-
-
-def extract_assets(html):
-    soup = BeautifulSoup(html, "html.parser")
-    found = set()
-
-    for tag in soup.find_all("script"):
-        src = tag.get("src")
-        if src:
-            found.add(urljoin(BASE, src))
-
-    for tag in soup.find_all("link"):
-        href = tag.get("href", "")
-        if href.endswith(".js"):
-            found.add(urljoin(BASE, href))
-
-    return found
-
-
-def scan_js(url):
-    if url in seen_files:
+        response = session.get(url, timeout=30)
+        print(f"עמוד: HTTP {response.status_code}")
+        return response.text if response.status_code == 200 else ""
+    except Exception as error:
+        print("שגיאה בטעינת עמוד:", error)
         return ""
 
-    seen_files.add(url)
-    response = safe_get(url)
 
-    if response is None or response.status_code != 200:
-        print("לא ניתן להוריד:", url)
-        return ""
+def add_candidate(url, source):
+    url = html.unescape(url.strip())
+    url = url.replace("\\/", "/")
+    url = url.replace("\\u0026", "&")
+    url = unquote(url)
 
-    js = response.text
-    print("\nקובץ:", url.split("/")[-1])
-    print("גודל:", len(js))
-
-    # שמות טבלאות ופעולות
-    patterns = {
-        "טבלאות נתונים": r'\.from\(["\']([^"\']+)["\']\)',
-        "פעולות RPC": r'\.rpc\(["\']([^"\']+)["\']',
-        "אחסון": r'\.storage\.from\(["\']([^"\']+)["\']',
-    }
-
-    for label, pattern in patterns.items():
-        matches = sorted(set(re.findall(pattern, js)))
-        if matches:
-            print("\n" + label + ":")
-            for item in matches[:30]:
-                print("  ", item)
-
-    # קטעי קוד הקשורים לסרטונים ולמדיה
-    lower = js.lower()
-    positions = []
-
-    for keyword in KEYWORDS:
-        start = 0
-        while True:
-            pos = lower.find(keyword.lower(), start)
-            if pos == -1:
-                break
-            positions.append((pos, keyword))
-            start = pos + len(keyword)
-
-    printed = set()
-
-    for pos, keyword in positions:
-        start = max(0, pos - 220)
-        end = min(len(js), pos + 350)
-        snippet = js[start:end]
-
-        if snippet in printed:
-            continue
-
-        printed.add(snippet)
-
-        # לא מדפיסים מפתחות או אסימוני גישה
-        snippet = re.sub(
-            r'(?i)(apikey|anonkey|access_token|authorization)'
-            r'["\']?\s*[:=]\s*["\'][^"\']+["\']',
-            r'\1: [מוסתר]',
-            snippet
-        )
-
-        print("\nקטע הקשור ל-", keyword, ":")
-        print(snippet[:600])
-
-    # מציאת קובצי JavaScript נוספים שמוזכרים בקובץ
-    chunks = set(re.findall(
-        r'["\']([^"\']+\.js)["\']',
-        js
-    ))
-
-    return js, chunks
-
-
-def main():
-    title("בדיקת סרטונים ב-JewishStatus")
-
-    print("שלב 1: טעינת עמוד הפרופיל")
-
-    response = safe_get(PROFILE)
-    if response is None or response.status_code != 200:
-        print("לא הצלחנו לפתוח את הפרופיל.")
+    if not url.startswith("http"):
         return
 
-    assets = extract_assets(response.text)
-    print("נמצאו קובצי JavaScript:", len(assets))
+    lower = url.lower()
 
-    title("שלב 2: סריקת קובצי האתר")
+    # מחפשים קובצי וידאו או קובצי אחסון
+    is_video = (
+        ".mp4" in lower
+        or ".mov" in lower
+        or ".webm" in lower
+        or ".m3u8" in lower
+        or "/storage/v1/object/" in lower
+    )
 
-    # מתחילים בקבצים שמופיעים ישירות בעמוד
-    queue = list(assets)
-    scanned = 0
-    max_files = 35
+    if is_video:
+        found_urls.add(url)
+        print(f"נמצאה כתובת אפשרית ({source}):")
+        print(url.split("?")[0][:180])
 
-    while queue and scanned < max_files:
-        url = queue.pop(0)
 
-        if url in seen_files:
-            continue
+def scan_text(text, source):
+    if not text:
+        return
 
-        result = scan_js(url)
-        scanned += 1
+    # כתובות אינטרנט מלאות
+    pattern = r'https?://[^"\'\s<>`]+'
+    for match in re.findall(pattern, text):
+        add_candidate(match.rstrip("),;"), source)
 
-        if not result:
-            continue
 
-        js, chunks = result
+def scan_html(page, source):
+    if not page:
+        return
 
-        # מוסיפים קובצי JS נוספים מאותה תיקיית assets
-        for chunk in chunks:
-            if chunk.startswith("http"):
-                chunk_url = chunk
+    soup = BeautifulSoup(page, "html.parser")
+
+    # תגיות וידאו
+    for tag in soup.find_all(["video", "source"]):
+        for attribute in ["src", "data-src", "poster"]:
+            value = tag.get(attribute)
+            if value:
+                add_candidate(value, source + " video-tag")
+
+    # קישורים ומטא-דאטה
+    for tag in soup.find_all(["a", "meta"]):
+        for attribute in ["href", "content"]:
+            value = tag.get(attribute)
+            if value:
+                add_candidate(value, source + " html")
+
+    # סריקה כללית
+    scan_text(page, source + " HTML")
+
+
+def scan_javascript(page_url):
+    title("סריקת קובצי JavaScript")
+
+    page = get_page(page_url)
+    if not page:
+        return
+
+    soup = BeautifulSoup(page, "html.parser")
+
+    script_urls = []
+    for script in soup.find_all("script"):
+        src = script.get("src")
+        if src:
+            if src.startswith("/"):
+                src = "https://jewishstatus.com" + src
+            elif src.startswith("http"):
+                pass
             else:
-                chunk_url = urljoin(BASE + "/assets/", chunk)
+                src = "https://jewishstatus.com/" + src
+            script_urls.append(src)
 
-            if chunk_url not in seen_files and chunk_url not in queue:
-                queue.append(chunk_url)
+    # מאתרים גם קובצי JS שהאתר מפנה אליהם מתוך קובץ הכניסה
+    for script_url in script_urls:
+        try:
+            response = session.get(script_url, timeout=30)
+            if response.status_code != 200:
+                continue
 
-    title("שלב 3: בדיקת שלושת הסטטוסים")
+            js = response.text
+            print(f"JS נטען: {urlparse(script_url).path}")
 
-    for name, url in POSTS.items():
-        print("\nסטטוס:", name)
+            scan_text(js, "JavaScript")
 
-        response = safe_get(url)
-
-        if response is None:
-            continue
-
-        print("קוד תשובה:", response.status_code)
-
-        html = response.text
-
-        # מחפשים כתובות מדיה ב-HTML
-        urls = set(re.findall(
-            r'https?://[^"\'\s<>]+',
-            html
-        ))
-
-        media = [
-            u for u in urls
-            if re.search(
-                r'\.(mp4|m3u8|jpg|jpeg|png|webp)(\?|$)',
-                u,
-                re.I
+            # שמות קובצי JS נוספים שמופיעים בקובץ
+            chunks = re.findall(
+                r'["\']([^"\']+\.js)["\']',
+                js
             )
-        ]
 
-        if media:
-            print("נמצאו כתובות מדיה:")
-            for item in media:
-                print(item[:300])
-        else:
-            print("לא נמצאו כתובות מדיה ב-HTML.")
+            for chunk in chunks:
+                if chunk.startswith("http"):
+                    chunk_url = chunk
+                else:
+                    chunk_url = (
+                        "https://jewishstatus.com/"
+                        + chunk.lstrip("/")
+                    )
 
-        # בדיקת מידע מובנה
-        soup = BeautifulSoup(html, "html.parser")
+                if any(word in chunk.lower() for word in [
+                    "creator", "profile", "stage", "storage",
+                    "status", "viewer", "supabase", "media"
+                ]):
+                    script_urls.append(chunk_url)
 
-        for tag in soup.find_all("script", type="application/json"):
-            content = tag.string or tag.get_text()
-            if content:
-                print("נמצא JSON מוטמע, אורך:", len(content))
+        except Exception as error:
+            print("לא ניתן לקרוא קובץ JS:", error)
 
-    title("הבדיקה הסתיימה")
-    print("מספר קובצי JS שנסרקו:", scanned)
-    print("הבדיקה לא התחברה לחשבון ולא עקפה הגנות.")
-    print("יש לשלוח את הלוג המלא לבדיקה.")
+    # מורידים רק קבצים רלוונטיים, עד 35 קבצים
+    relevant = []
+    for url in script_urls:
+        if any(word in url.lower() for word in [
+            "creator", "profile", "stage", "storage",
+            "status", "viewer", "supabase", "media",
+            "usecreator"
+        ]):
+            if url not in relevant:
+                relevant.append(url)
+
+    for url in relevant[:35]:
+        try:
+            response = session.get(url, timeout=30)
+            if response.status_code == 200:
+                print(f"נבדק: {urlparse(url).path}")
+                scan_text(response.text, "קובץ JS")
+        except Exception as error:
+            print("שגיאה בקובץ JS:", error)
 
 
-if __name__ == "__main__":
-    main()
+def download_video(url, number):
+    if url in checked_files:
+        return
+
+    checked_files.add(url)
+
+    print("\nמנסה להוריד קובץ מספר", number)
+
+    try:
+        response = session.get(
+            url,
+            headers={"Referer": "https://jewishstatus.com/"},
+            stream=True,
+            timeout=60,
+        )
+
+        print("תשובת שרת:", response.status_code)
+        print("סוג קובץ:", response.headers.get("Content-Type", "לא ידוע"))
+
+        if response.status_code != 200:
+            print("השרת לא אפשר הורדה.")
+            return
+
+        content_type = response.headers.get(
+            "Content-Type", ""
+        ).lower()
+
+        path = urlparse(url).path.lower()
+
+        if ".m3u8" in path or "mpegurl" in content_type:
+            print("נמצא זרם HLS ולא קובץ MP4 ישיר.")
+            print("לא מנסים לעקוף הגבלות או להוריד מקטעים.")
+            return
+
+        if (
+            "video/" not in content_type
+            and ".mp4" not in path
+            and ".mov" not in path
+            and ".webm" not in path
+        ):
+            print("הכתובת לא זוהתה כקובץ וידאו. לא שומרים אותה.")
+            return
+
+        filename = f"video_{number}.mp4"
+        if ".webm" in path:
+            filename = f"video_{number}.webm"
+        elif ".mov" in path:
+            filename = f"video_{number}.mov"
+
+        output_path = OUTPUT_DIR / filename
+
+        total = 0
+        with open(output_path, "wb") as file:
+            for chunk in response.iter_content(chunk_size=1024 * 256):
+                if chunk:
+                    file.write(chunk)
+                    total += len(chunk)
+
+        if total == 0:
+            output_path.unlink(missing_ok=True)
+            print("הקובץ שהתקבל ריק.")
+            return
+
+        print("ההורדה הצליחה!")
+        print("נשמר:", output_path)
+        print("גודל:", round(total / 1024 / 1024, 2), "MB")
+
+    except Exception as error:
+        print("שגיאה בהורדה:", error)
+
+
+# ==========================================
+# הפעלה
+# ==========================================
+
+title("מתחילים ניסיון הורדת סרטונים מ-JewishStatus")
+
+print("שלב 1: בדיקת עמוד הפרופיל")
+profile = get_page(PROFILE_URL)
+scan_html(profile, "פרופיל")
+
+print("\nשלב 2: בדיקת קישורי הסטטוסים")
+for index, post_url in enumerate(POST_URLS, start=1):
+    print(f"\nבדיקת סטטוס {index}")
+    page = get_page(post_url)
+    scan_html(page, f"סטטוס {index}")
+
+print("\nשלב 3: סריקת קובצי האתר")
+scan_javascript(PROFILE_URL)
+
+print("\nשלב 4: סיכום כתובות שנמצאו")
+print("מספר כתובות אפשריות:", len(found_urls))
+
+if found_urls:
+    for index, url in enumerate(sorted(found_urls), start=1):
+        print(f"\nכתובת אפשרית {index}: {url.split('?')[0]}")
+        download_video(url, index)
+else:
+    print("לא נמצאו כתובות וידאו ישירות.")
+    print("ייתכן שהאתר טוען את הסרטונים רק לאחר הרצת JavaScript.")
+    print("לא בוצעה עקיפה של הגנות או התחברות.")
+
+title("הבדיקה הסתיימה")
+print("בדוק אם נוצרו קבצים בתיקייה downloads.")
