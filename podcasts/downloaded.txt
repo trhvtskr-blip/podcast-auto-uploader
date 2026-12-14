@@ -129,3 +129,6 @@ rss:HaKarnaf:3d6dde36-f67e-11f1-9d20-6f97e9ab7ea9
 rss:Tzemed_Reim:4c72fa61-f4ef-4481-96f6-8a80f085202d
 rss:Al_HaMashmaut:Buzzsprout-20265323
 rss:Al_HaMashmaut:Buzzsprout-20220231
+rss:Nadav_Perry:2fcc82bc-6346-4735-bff6-1af6c4544a74
+rss:Gadi_Taub:98535511-31ea-4fa3-8fb4-00d2b49bff8b
+rss:HaKarnaf:c6d27b58-f734-11f1-b841-d3895c0dbaae
