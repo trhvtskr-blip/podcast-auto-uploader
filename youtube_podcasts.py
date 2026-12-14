@@ -73,16 +73,22 @@ def save_downloaded(entry_id: str, path: str = DOWNLOADED_FILE) -> None:
   with open(path, "a", encoding="utf-8") as f:
     f.write(f"{entry_id}\n")
 
-def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
+def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False, player_client: str = "android") -> dict:
   opts = {
       "quiet": quiet,
       "verbose": False,
       "no_warnings": quiet,
       "skip_download": skip_download,
       "ignoreerrors": True,
+      # חיקוי של דפדפן כרום אמיתי - זה מה שעוזר מול חסימת הבוט
+      "impersonate": "chrome",
+      "http_headers": {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9,he;q=0.8",
+      },
       "extractor_args": {
           "youtube": {
-              "player_client": ["android"],
+              "player_client": [player_client],
               "player_skip": ["configs"],
           }
       },
@@ -304,26 +310,35 @@ def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
 
 def download_youtube_audio(video_url: str, base_path: str) -> str | None:
   output_template = base_path + ".%(ext)s"
-  ydl_opts = get_base_ydl_opts(quiet=True, skip_download=False)
-  ydl_opts.update({
-      "outtmpl": output_template,
-      "postprocessors": [{
-          "key": "FFmpegExtractAudio",
-          "preferredcodec": "mp3",
-          "preferredquality": "128",
-      }],
-  })
-  try:
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-      ydl.download([video_url])
-  except Exception as e:
-    log(f"[YouTube download failed] {video_url}: {e}")
-    return None
-
-  mp3_file = base_path + ".mp3"
-  if os.path.exists(mp3_file) and os.path.getsize(mp3_file) > 0:
-    log(f"MP3 ready: {os.path.basename(mp3_file)}")
-    return mp3_file
+  # מנסה 3 לקוחות שונים, אחד מהם בדרך כלל עובר את חסימת הבוט
+  for client in ["ios", "android", "web"]:
+    log(f"Trying download with client: {client} for {video_url}")
+    ydl_opts = get_base_ydl_opts(quiet=False, skip_download=False, player_client=client)
+    ydl_opts.update({
+        "outtmpl": output_template,
+        "postprocessors": [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "128",
+        }],
+    })
+    try:
+      with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        ydl.download([video_url])
+    except Exception as e:
+      log(f"[YouTube download failed with {client}] {video_url}: {e}")
+    mp3_file = base_path + ".mp3"
+    if os.path.exists(mp3_file) and os.path.getsize(mp3_file) > 0:
+      log(f"MP3 ready with {client}: {os.path.basename(mp3_file)}")
+      return mp3_file
+    # נקה קובץ חלקי לפני הניסיון הבא
+    for ext in [".mp3", ".webm", ".m4a", ".mp4"]:
+      tmp = base_path + ext
+      if os.path.exists(tmp):
+        try:
+          os.remove(tmp)
+        except OSError:
+          pass
   return None
 
 def is_usable_entry(entry: dict) -> bool:
@@ -420,7 +435,7 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
 
   log(f"--- Fetching YouTube {source_type} for: {pod_name} ({source_url}) ---")
 
-  ydl_opts_list = get_base_ydl_opts(quiet=True, skip_download=True)
+  ydl_opts_list = get_base_ydl_opts(quiet=True, skip_download=True, player_client="android")
   ydl_opts_list["extract_flat"] = "in_playlist"
 
   with yt_dlp.YoutubeDL(ydl_opts_list) as ydl:
