@@ -41,7 +41,6 @@ PODCASTS = [
 
 BASE_DIR = "podcasts"
 DOWNLOADED_FILE = os.path.join(BASE_DIR, "downloaded_youtube.txt")
-COOKIES_FILE = "cookies.txt"
 
 # 4:15 דקות = 255 שניות, עם חפיפה של 1 שנייה בין חלק לחלק
 CHUNK_SECONDS = 255
@@ -73,13 +72,6 @@ def save_downloaded(entry_id: str, path: str = DOWNLOADED_FILE) -> None:
   with open(path, "a", encoding="utf-8") as f:
     f.write(f"{entry_id}\n")
 
-def cleanup_cookies_file(path: str = COOKIES_FILE) -> None:
-  if path and os.path.exists(path):
-    try:
-      os.remove(path)
-    except OSError:
-      pass
-
 def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
   opts = {
       "quiet": quiet,
@@ -89,6 +81,7 @@ def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
       "ignoreerrors": True,
       "js_runtimes": {"node": {}, "deno": {}},
       "remote_components": ["ejs:git" + "hub"],
+      "impersonate": "chrome",
       "extractor_args": {
           "youtube": {
               "player_client": ["android", "ios"],
@@ -96,8 +89,6 @@ def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
           }
       },
   }
-  if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
-    opts["cookiefile"] = COOKIES_FILE
   return opts
 
 def normalize_source_url(url: str, is_channel: bool = False) -> str:
@@ -471,12 +462,8 @@ def process_podcast(podcast: dict, downloaded: set[str]) -> None:
 if __name__ == "__main__":
   os.makedirs(BASE_DIR, exist_ok=True)
   downloaded_history = load_downloaded()
-
-  try:
-    for p in PODCASTS:
-      try:
-        process_podcast(p, downloaded_history)
-      except Exception as e:
-        log(f"Error in {p['name']}: {e}")
-  finally:
-    cleanup_cookies_file()
+  for p in PODCASTS:
+    try:
+      process_podcast(p, downloaded_history)
+    except Exception as e:
+      log(f"Error in {p['name']}: {e}")
