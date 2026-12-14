@@ -188,24 +188,28 @@ def collect_from_page(page, name: str, url: str) -> tuple[str, list[str]]:
 
 
 def get_smtp_config() -> tuple[str, int, str, str, str]:
-    host = (os.getenv("SMTP_HOST") or "smtp.gmail.com").strip()
+    host = (
+        os.getenv("SMTP_SERVER")
+        or os.getenv("SMTP_HOST")
+        or "smtp.gmail.com"
+    ).strip()
     port = int((os.getenv("SMTP_PORT") or "587").strip())
     user = (
-        os.getenv("SMTP_USER")
+        os.getenv("EMAIL_USER")
+        or os.getenv("SMTP_USER")
         or os.getenv("GMAIL_USER")
-        or os.getenv("EMAIL_USER")
         or ""
     ).strip()
     password = (
-        os.getenv("SMTP_PASS")
+        os.getenv("EMAIL_PASS")
+        or os.getenv("SMTP_PASS")
         or os.getenv("GMAIL_APP_PASSWORD")
-        or os.getenv("GMAIL_PASS")
-        or os.getenv("EMAIL_PASS")
         or ""
     ).strip()
     recipient = (
-        os.getenv("MAIL_TO")
+        os.getenv("TO_EMAIL")
         or os.getenv("EMAIL_TO")
+        or os.getenv("MAIL_TO")
         or user
     ).strip()
     return host, port, user, password, recipient
