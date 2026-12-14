@@ -1,64 +1,45 @@
 
 import re
 import requests
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin
 
-PROFILE_URL = (
-    "https://jewishstatus.com/profile/"
-    "%D7%94%D7%A1%D7%98%D7%98%D7%95%D7%A1-%D7%A9%D7%9C-%D7%95%D7%95%D7%9C%D7%95%D7%95%D7%90"
-)
+BASE = "https://jewishstatus.com"
+JS_URL = BASE + "/assets/index-wfgM3JWC.js"
+
+headers = {
+    "User-Agent": "Mozilla/5.0"
+}
 
 def main():
-    print("מתחיל לבדוק את JewishStatus...")
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; StatusChecker/1.0)"
-    }
+    print("בודק את קוד האתר...")
 
     try:
-        response = requests.get(
-            PROFILE_URL,
-            headers=headers,
-            timeout=30
-        )
-        response.raise_for_status()
+        r = requests.get(JS_URL, headers=headers, timeout=30)
+        r.raise_for_status()
+        js = r.text
 
-        html = response.text
-        soup = BeautifulSoup(html, "html.parser")
+        print("קובץ JavaScript נטען בהצלחה")
+        print("גודל:", len(js), "תווים")
 
-        print("האתר נפתח בהצלחה")
-        print("כותרת:", soup.title.get_text(strip=True) if soup.title else "לא נמצאה")
-        print("גודל הדף:", len(html), "תווים")
+        patterns = [
+            r'.{0,100}(?:api|graphql|supabase).{0,150}',
+            r'.{0,100}(?:status|posts|media|video|image).{0,150}',
+            r'.{0,100}(?:\.mp4|\.jpg|\.jpeg|\.png|\.webp).{0,150}',
+        ]
 
-        post_ids = sorted(set(re.findall(
-            r'[?&]post=([0-9a-f-]{36})',
-            html,
-            re.IGNORECASE
-        )))
+        found = set()
 
-        print("\nמזהי סטטוסים שנמצאו:", len(post_ids))
-        for post_id in post_ids:
-            print(post_id)
+        for pattern in patterns:
+            for match in re.findall(pattern, js, re.IGNORECASE):
+                found.add(match)
 
-        media_urls = set(re.findall(
-            r'https?://[^"\'\s<>]+?\.(?:mp4|webm|jpg|jpeg|png|webp)(?:\?[^"\'\s<>]*)?',
-            html,
-            re.IGNORECASE
-        ))
-
-        print("\nקובצי מדיה שנמצאו:", len(media_urls))
-        for url in sorted(media_urls):
-            print(url[:500])
-
-        print("\nקובצי JavaScript:")
-        for script in soup.find_all("script", src=True):
-            print(urljoin(PROFILE_URL, script["src"]))
+        print("\nקטעים מעניינים שנמצאו:")
+        for item in sorted(found):
+            print("\n", item[:300])
 
         print("\nבדיקה הסתיימה.")
 
-    except Exception as error:
-        print("שגיאה:", error)
+    except Exception as e:
+        print("שגיאה:", e)
 
 if __name__ == "__main__":
     main()
