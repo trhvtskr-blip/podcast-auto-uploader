@@ -24,10 +24,18 @@ jobs:
           pip install requests playwright
           playwright install chromium
 
-      - name: Run JewishStatus test
-        run: python jewishstatus.py
+      - name: Run jewishstatus.py
+        env:
+          PYTHONUNBUFFERED: "1"
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+        run: python3 jewishstatus.py
 
-      - name: Upload downloaded videos
+      - name: Upload downloaded files
         uses: actions/upload-artifact@v7
         with:
           name: jewishstatus-downloads
