@@ -80,8 +80,6 @@ def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False, player_cl
       "no_warnings": quiet,
       "skip_download": skip_download,
       "ignoreerrors": True,
-      # חיקוי של דפדפן כרום אמיתי - זה מה שעוזר מול חסימת הבוט
-      "impersonate": "chrome",
       "http_headers": {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
           "Accept-Language": "en-US,en;q=0.9,he;q=0.8",
@@ -310,12 +308,13 @@ def cleanup_work_dir(raw_audio: str, work_dir: str) -> None:
 
 def download_youtube_audio(video_url: str, base_path: str) -> str | None:
   output_template = base_path + ".%(ext)s"
-  # מנסה 3 לקוחות שונים, אחד מהם בדרך כלל עובר את חסימת הבוט
-  for client in ["ios", "android", "web"]:
+  # tv קודם - בדרך כלל עובר את חסימת הבוט, אחריו ios / android / web
+  for client in ["tv", "ios", "android", "web"]:
     log(f"Trying download with client: {client} for {video_url}")
     ydl_opts = get_base_ydl_opts(quiet=False, skip_download=False, player_client=client)
     ydl_opts.update({
         "outtmpl": output_template,
+        "format": "bestaudio/best",
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": "mp3",
@@ -331,7 +330,6 @@ def download_youtube_audio(video_url: str, base_path: str) -> str | None:
     if os.path.exists(mp3_file) and os.path.getsize(mp3_file) > 0:
       log(f"MP3 ready with {client}: {os.path.basename(mp3_file)}")
       return mp3_file
-    # נקה קובץ חלקי לפני הניסיון הבא
     for ext in [".mp3", ".webm", ".m4a", ".mp4"]:
       tmp = base_path + ext
       if os.path.exists(tmp):
