@@ -18,8 +18,6 @@ jobs:
         run: pip install -r requirements.txt
       - name: הורדת פודקאסטים
         run: python rss_podcasts.py
-      - name: הורדת יוטיוב
-        run: python youtube_podcasts.py
       - name: העלאה לדרייב
         env:
           GOOGLE_DRIVE_KEY: ${{ secrets.GOOGLE_DRIVE_KEY }}
