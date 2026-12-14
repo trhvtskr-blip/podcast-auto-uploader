@@ -87,6 +87,7 @@ jobs:
           EMAIL_TO: ${{ secrets.TO_EMAIL }}
           SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: python3 youtube_podcasts.py
 
       - name: Commit YouTube history
