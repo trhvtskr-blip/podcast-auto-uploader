@@ -2,3 +2,6 @@ google-api-python-client
 google-auth
 google-auth-oauthlib
 google-auth-httplib2
+feedparser
+requests
+yt-dlp
