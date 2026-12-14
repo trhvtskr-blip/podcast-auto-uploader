@@ -2,6 +2,7 @@ import os
 import re
 import smtplib
 import subprocess
+import traceback
 import zipfile
 from email.message import EmailMessage
 import yt_dlp
@@ -79,12 +80,9 @@ def get_base_ydl_opts(quiet: bool = True, skip_download: bool = False) -> dict:
       "no_warnings": quiet,
       "skip_download": skip_download,
       "ignoreerrors": True,
-      "js_runtimes": {"node": {}, "deno": {}},
-      "remote_components": ["ejs:git" + "hub"],
-      "impersonate": "chrome",
       "extractor_args": {
           "youtube": {
-              "player_client": ["android", "ios"],
+              "player_client": ["android"],
               "player_skip": ["configs"],
           }
       },
@@ -467,3 +465,4 @@ if __name__ == "__main__":
       process_podcast(p, downloaded_history)
     except Exception as e:
       log(f"Error in {p['name']}: {e}")
+      log(traceback.format_exc())
