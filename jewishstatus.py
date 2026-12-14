@@ -1,4 +1,5 @@
-import json
+import base64
+import html
 import os
 import re
 import smtplib
@@ -13,12 +14,14 @@ from playwright.sync_api import sync_playwright
 # ==========================================
 
 CREATOR_URL = "https://jewishstatus.com/c/הסטטוס-של-וועלווא"
+SUPABASE_BASE = "https://raiodurvjneoehnphkrs.supabase.co"
 
-LATEST_COUNT = 5  # כמה סטטוסים אחרונים להוריד בכל ריצה
+LATEST_COUNT = 5
 MAX_MAIL_MB = 20
 
 OUTPUT_DIR = Path("downloads")
 OUTPUT_DIR.mkdir(exist_ok=True)
+HTML_FILE = OUTPUT_DIR / "latest_statuses.html"
 TEXT_FILE = OUTPUT_DIR / "latest_statuses.txt"
 
 USER_AGENT = (
@@ -35,6 +38,22 @@ JUNK_TEXT_PATTERNS = [
     "This page may be private or removed",
     "JewishStatus.com",
 ]
+
+MEDIA_EXTS = (".mp4", ".webm", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif")
+
+MIME_BY_EXT = {
+    ".mp4": ("video", "mp4"),
+    ".m4v": ("video", "mp4"),
+    ".webm": ("video", "webm"),
+    ".mov": ("video", "quicktime"),
+    ".jpg": ("image", "jpeg"),
+    ".jpeg": ("image", "jpeg"),
+    ".png": ("image", "png"),
+    ".webp": ("image", "webp"),
+    ".gif": ("image", "gif"),
+    ".html": ("text", "html"),
+    ".txt": ("text", "plain"),
+}
 
 
 def log(msg: str) -> None:
@@ -71,11 +90,30 @@ def is_junk_image(url: str) -> bool:
     )
 
 
+def normalize_media_url(raw: str) -> str:
+    s = (raw or "").strip().strip('"').strip("'")
+    if not s:
+        return ""
+    if s.startswith("http://") or s.startswith("https://"):
+        return s
+    if s.startswith("/storage/"):
+        return f"{SUPABASE_BASE}{s}"
+    if s.startswith("storage/"):
+        return f"{SUPABASE_BASE}/{s}"
+    low = s.lower()
+    if any(ext in low for ext in MEDIA_EXTS) and " " not in s:
+        clean_rel = s.lstrip("/")
+        if "/object/" in clean_rel:
+            return f"{SUPABASE_BASE}/{clean_rel}"
+        return f"{SUPABASE_BASE}/storage/v1/object/public/{clean_rel}"
+    return ""
+
+
 def guess_extension(url: str, content_type: str) -> str:
     path = urlparse(url.split("?")[0]).path.lower()
     ct = content_type.lower()
 
-    for ext in (".mp4", ".webm", ".mov", ".jpg", ".jpeg", ".png", ".webp"):
+    for ext in (".mp4", ".webm", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif"):
         if path.endswith(ext):
             return ".jpg" if ext == ".jpeg" else ext
 
@@ -83,12 +121,16 @@ def guess_extension(url: str, content_type: str) -> str:
         return ".mp4"
     if "video/webm" in ct:
         return ".webm"
+    if "video/quicktime" in ct:
+        return ".mov"
     if "image/jpeg" in ct:
         return ".jpg"
     if "image/png" in ct:
         return ".png"
     if "image/webp" in ct:
         return ".webp"
+    if "image/gif" in ct:
+        return ".gif"
 
     return ""
 
@@ -109,7 +151,7 @@ def download_media_file(url: str, prefix: str, seq: int) -> Path | None:
             timeout=30,
         )
         if resp.status_code != 200:
-            log(f"דילוג (HTTP {resp.status_code}): {clean_url[:100]}")
+            log(f"דילוג (HTTP {resp.status_code}): {clean_url[:110]}")
             return None
 
         ct = resp.headers.get("Content-Type", "").lower()
@@ -120,7 +162,7 @@ def download_media_file(url: str, prefix: str, seq: int) -> Path | None:
         if not ext:
             return None
 
-        if ext in (".jpg", ".png", ".webp") and is_junk_image(clean_url):
+        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") and is_junk_image(clean_url):
             return None
 
         out_path = OUTPUT_DIR / f"{prefix}_{seq}{ext}"
@@ -135,7 +177,7 @@ def download_media_file(url: str, prefix: str, seq: int) -> Path | None:
             out_path.unlink(missing_ok=True)
             return None
 
-        if ext in (".jpg", ".png", ".webp") and total < 5120:
+        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") and total < 4096:
             out_path.unlink(missing_ok=True)
             return None
 
@@ -143,8 +185,23 @@ def download_media_file(url: str, prefix: str, seq: int) -> Path | None:
         return out_path
 
     except Exception as e:
-        log(f"שגיאה בהורדת {clean_url[:100]}: {e}")
+        log(f"שגיאה בהורדת {clean_url[:110]}: {e}")
         return None
+
+
+def extract_media_from_any(obj, found: list[str]) -> None:
+    if isinstance(obj, str):
+        u = normalize_media_url(obj)
+        if u and u not in found:
+            low = u.lower()
+            if any(ext in low for ext in MEDIA_EXTS) or "/storage/v1/object/" in low:
+                found.append(u)
+    elif isinstance(obj, list):
+        for el in obj:
+            extract_media_from_any(el, found)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            extract_media_from_any(v, found)
 
 
 def extract_posts_from_json(payload) -> list[dict]:
@@ -155,31 +212,16 @@ def extract_posts_from_json(payload) -> list[dict]:
             for el in obj:
                 walk(el)
         elif isinstance(obj, dict):
-            # בדיקה אם האובייקט נראה כמו סטטוס/פוסט
             has_id = isinstance(obj.get("id"), str) and len(obj.get("id", "")) >= 8
             text_val = None
-            for k in ("text", "content", "caption", "body", "title", "message"):
+            for k in ("text", "content", "caption", "body", "title", "message", "description"):
                 v = obj.get(k)
                 if isinstance(v, str) and v.strip():
                     text_val = v.strip()
                     break
 
             media_urls: list[str] = []
-            for k in ("media_url", "video_url", "image_url", "url", "file_url", "thumbnail_url"):
-                v = obj.get(k)
-                if isinstance(v, str) and v.startswith("http"):
-                    media_urls.append(v)
-            for k in ("media", "attachments", "images", "videos"):
-                v = obj.get(k)
-                if isinstance(v, list):
-                    for item in v:
-                        if isinstance(item, str) and item.startswith("http"):
-                            media_urls.append(item)
-                        elif isinstance(item, dict):
-                            for sub_k in ("url", "media_url", "src", "file_url"):
-                                sub_v = item.get(sub_k)
-                                if isinstance(sub_v, str) and sub_v.startswith("http"):
-                                    media_urls.append(sub_v)
+            extract_media_from_any(obj, media_urls)
 
             created_at = str(
                 obj.get("created_at")
@@ -210,7 +252,6 @@ def fetch_latest_statuses() -> list[dict]:
     title(f"שלב 1: שליפת {LATEST_COUNT} הסטטוסים האחרונים")
     api_posts_by_id: dict[str, dict] = {}
     network_media: list[str] = []
-    dom_text_snippets: list[str] = []
     dom_media_urls: list[str] = []
 
     with sync_playwright() as p:
@@ -247,84 +288,242 @@ def fetch_latest_statuses() -> list[dict]:
             if (
                 "video/" in ct
                 or "image/" in ct
-                or any(
-                    ext in low
-                    for ext in (".mp4", ".webm", ".mov", ".jpg", ".jpeg", ".png", ".webp")
-                )
+                or any(ext in low for ext in MEDIA_EXTS)
                 or "/storage/v1/object/" in low
             ):
-                if url not in network_media:
-                    network_media.append(url)
+                norm = normalize_media_url(url)
+                if norm and norm not in network_media:
+                    network_media.append(norm)
 
         page.on("response", on_response)
 
         log(f"טוען את {CREATOR_URL}...")
         page.goto(CREATOR_URL, wait_until="domcontentloaded", timeout=20000)
-        page.wait_for_timeout(4000)
+        page.wait_for_timeout(4500)
 
-        # גלילה קלה כדי לעורר טעינת פריטים אחרונים אם יש lazy load
         for _ in range(3):
             page.mouse.wheel(0, 900)
             page.wait_for_timeout(1000)
 
-        dom_data = page.evaluate(
+        dom_media = page.evaluate(
             """() => {
-                const media = Array.from(document.querySelectorAll('video, video source, img'))
-                    .map(el => el.currentSrc || el.src || el.getAttribute('data-src') || '')
-                    .filter(u => u.startsWith('http'));
-
-                // ניסיון לשלוף בלוקים של פוסטים/כרטיסים ולא את כל ה-body
-                const cards = Array.from(document.querySelectorAll('article, [class*="post"], [class*="status"], [class*="card"], [data-testid*="post"]'));
-                const texts = cards
-                    .map(c => (c.innerText || '').trim())
-                    .filter(Boolean);
-
-                return { media: Array.from(new Set(media)), texts: Array.from(new Set(texts)) };
+                const out = [];
+                for (const el of document.querySelectorAll('video, video source, img')) {
+                    for (const cand of [el.currentSrc, el.src, el.getAttribute('data-src'), el.getAttribute('poster')]) {
+                        if (cand && typeof cand === 'string') out.push(cand);
+                    }
+                }
+                return Array.from(new Set(out));
             }"""
         )
 
-        dom_media_urls = dom_data.get("media", [])
-        dom_text_snippets = dom_data.get("texts", [])
+        for m in dom_media:
+            norm = normalize_media_url(m)
+            if norm and norm not in dom_media_urls:
+                dom_media_urls.append(norm)
 
         page.remove_listener("response", on_response)
         browser.close()
 
-    # אם הצלחנו לשלוף רשומות מובנות מה-API
+    all_seen_media = [
+        m for m in list(dict.fromkeys(dom_media_urls + network_media))
+        if not is_junk_image(m)
+    ]
+    log(f"כתובות מדיה שזוהו בדף/רשת: {len(all_seen_media)}")
+
     if api_posts_by_id:
         posts = list(api_posts_by_id.values())
-        # מיון מהחדש לישן לפי created_at אם קיים
         posts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
         latest = posts[:LATEST_COUNT]
+
+        posts_without_media = [pt for pt in latest if not pt["media"]]
+        if all_seen_media and posts_without_media:
+            assigned = {m for pt in latest for m in pt["media"]}
+            remaining = [m for m in all_seen_media if m not in assigned]
+            if remaining:
+                posts_without_media[0]["media"].extend(remaining[:10])
+
         log(f"נמצאו {len(posts)} פריטים ב-API; נבחרו {len(latest)} האחרונים.")
         return latest
 
-    # fallback: בניית רשימת פריטים מתוך ה-DOM והרשת
-    clean_snippets = [s for s in dom_text_snippets if not is_junk_text(s)]
-    filtered_media = [
-        m for m in (dom_media_urls + network_media)
-        if not is_junk_image(m)
+    return [
+        {
+            "id": "latest_1",
+            "created_at": "",
+            "text": "",
+            "media": all_seen_media,
+        }
     ]
 
-    items: list[dict] = []
-    count = max(min(len(clean_snippets), LATEST_COUNT), 1 if filtered_media else 0)
 
-    for idx in range(count):
-        txt = clean_snippets[idx] if idx < len(clean_snippets) else ""
-        # אם יש רק סרטונים/תמונות ואין טקסט, נחלק בצורה סבירה
-        media_for_item = filtered_media if count == 1 else (
-            [filtered_media[idx]] if idx < len(filtered_media) else []
-        )
-        items.append(
-            {
-                "id": f"recent_{idx + 1}",
-                "created_at": "",
-                "text": txt,
-                "media": media_for_item,
-            }
+def build_html_feed(cards: list[dict], max_embed_bytes: int = 12 * 1024 * 1024) -> tuple[Path, list[Path]]:
+    """
+    בונה קובץ HTML מעוצב שנראה כמו סטטוסים.
+    מדיה עד max_embed_bytes מוטמעת ישירות כ-base64 בתוך ה-HTML.
+    קובצי וידאו כבדים יותר מוחזרים ברשימה נפרדת כדי לצרף למייל.
+    """
+    external_large_files: list[Path] = []
+    cards_html_parts: list[str] = []
+
+    for c in cards:
+        num = c["num"]
+        short_id = html.escape(c["short_id"])
+        created_at = html.escape(c.get("created_at") or "")
+        text_lines = [html.escape(line) for line in (c.get("text") or "").splitlines() if line.strip()]
+        text_block = (
+            f'<div class="status-text">{"<br>".join(text_lines)}</div>'
+            if text_lines
+            else ""
         )
 
-    log(f"הוכנו {len(items)} פריטים אחרונים מהדף.")
-    return items
+        media_html_parts: list[str] = []
+        for fp in c.get("files") or []:
+            if not fp.exists():
+                continue
+            ext = fp.suffix.lower()
+            maintype, subtype = MIME_BY_EXT.get(ext, ("application", "octet-stream"))
+            mime = f"{maintype}/{subtype}"
+            size = fp.stat().st_size
+
+            if size <= max_embed_bytes:
+                b64_data = base64.b64encode(fp.read_bytes()).decode("ascii")
+                data_uri = f"data:{mime};base64,{b64_data}"
+                if maintype == "video":
+                    media_html_parts.append(
+                        f'<div class="media-box"><video controls playsinline preload="metadata" src="{data_uri}"></video></div>'
+                    )
+                elif maintype == "image":
+                    media_html_parts.append(
+                        f'<div class="media-box"><img src="{data_uri}" alt="סטטוס {num}" /></div>'
+                    )
+            else:
+                external_large_files.append(fp)
+                mb = round(size / 1024 / 1024, 2)
+                media_html_parts.append(
+                    f'<div class="media-note">קובץ מדיה גדול ({mb} MB) מצורף בנפרד למייל: <strong>{html.escape(fp.name)}</strong></div>'
+                )
+
+        meta_time = f'<span class="status-time">{created_at}</span>' if created_at else ""
+        card_html = f"""
+        <article class="status-card">
+          <div class="status-header">
+            <span class="status-badge">סטטוס #{num}</span>
+            <span class="status-id">#{short_id}</span>
+            {meta_time}
+          </div>
+          {text_block}
+          {"".join(media_html_parts)}
+        </article>
+        """
+        cards_html_parts.append(card_html)
+
+    page_html = f"""<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>סטטוסים אחרונים — JewishStatus</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      padding: 20px 14px 48px;
+      background: #0f1714;
+      color: #f3f6f4;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.55;
+    }}
+    .feed-wrap {{
+      max-width: 540px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }}
+    .feed-title {{
+      text-align: center;
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: #86efac;
+      margin-bottom: 4px;
+    }}
+    .status-card {{
+      background: linear-gradient(160deg, #163828 0%, #12261d 100%);
+      border: 1px solid rgba(134, 239, 172, 0.22);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }}
+    .status-header {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      font-size: 0.85rem;
+      color: #bbf7d0;
+    }}
+    .status-badge {{
+      background: #16a34a;
+      color: #ffffff;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }}
+    .status-id {{
+      opacity: 0.8;
+      font-family: monospace;
+    }}
+    .status-time {{
+      margin-right: auto;
+      opacity: 0.75;
+      font-size: 0.78rem;
+      direction: ltr;
+    }}
+    .status-text {{
+      font-size: 1.08rem;
+      font-weight: 500;
+      color: #ffffff;
+      background: rgba(0, 0, 0, 0.22);
+      padding: 14px;
+      border-radius: 12px;
+      margin-bottom: 12px;
+      word-break: break-word;
+    }}
+    .media-box {{
+      margin-top: 10px;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #000000;
+    }}
+    .media-box img,
+    .media-box video {{
+      display: block;
+      width: 100%;
+      max-height: 75vh;
+      object-fit: contain;
+    }}
+    .media-note {{
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.08);
+      font-size: 0.88rem;
+      color: #fde68a;
+    }}
+  </style>
+</head>
+<body>
+  <main class="feed-wrap">
+    <div class="feed-title">סטטוסים אחרונים — JewishStatus</div>
+    {"".join(cards_html_parts)}
+  </main>
+</body>
+</html>
+"""
+    HTML_FILE.write_text(page_html, encoding="utf-8")
+    log(f"נוצר קובץ HTML מעוצב: {HTML_FILE} ({round(HTML_FILE.stat().st_size / 1024 / 1024, 2)} MB)")
+    return HTML_FILE, external_large_files
 
 
 def get_smtp_config() -> tuple[str, int, str, str, str]:
@@ -356,7 +555,7 @@ def get_smtp_config() -> tuple[str, int, str, str, str]:
 
 
 def send_batches_by_email(text_summary: str, files: list[Path]) -> None:
-    title("שלב 3: שליחה למייל")
+    title("שליחה למייל")
     host, port, user, password, recipient = get_smtp_config()
 
     if not user or not password:
@@ -372,7 +571,7 @@ def send_batches_by_email(text_summary: str, files: list[Path]) -> None:
             continue
         size = fp.stat().st_size
         if size > max_bytes:
-            log(f"דילוג על {fp.name} ({round(size / 1024 / 1024, 2)} MB) — חורג ממגבלת Gmail.")
+            log(f"דילוג על {fp.name} ({round(size / 1024 / 1024, 2)} MB) — חורג ממגבלת המייל.")
             continue
         if current_size + size > max_bytes and batches[-1]:
             batches.append([])
@@ -391,26 +590,13 @@ def send_batches_by_email(text_summary: str, files: list[Path]) -> None:
         body = (
             text_summary[:15000]
             if part_num == 1 and text_summary
-            else f"קובצי מדיה מהסטטוסים האחרונים{part_label}."
+            else f"קובץ סטטוסים HTML וקבצי מדיה{part_label}."
         )
         msg.set_content(body)
 
         for fp in batch:
             ext = fp.suffix.lower()
-            maintype, subtype = "application", "octet-stream"
-            if ext == ".mp4":
-                maintype, subtype = "video", "mp4"
-            elif ext == ".webm":
-                maintype, subtype = "video", "webm"
-            elif ext in (".jpg", ".jpeg"):
-                maintype, subtype = "image", "jpeg"
-            elif ext == ".png":
-                maintype, subtype = "image", "png"
-            elif ext == ".webp":
-                maintype, subtype = "image", "webp"
-            elif ext == ".txt":
-                maintype, subtype = "text", "plain"
-
+            maintype, subtype = MIME_BY_EXT.get(ext, ("application", "octet-stream"))
             with open(fp, "rb") as f:
                 msg.add_attachment(
                     f.read(),
@@ -434,13 +620,13 @@ def send_batches_by_email(text_summary: str, files: list[Path]) -> None:
 
 
 def main() -> None:
-    title("הורדת הסטטוסים האחרונים מ-JewishStatus")
+    title("הורדת סטטוסים אחרונים לתוך קובץ HTML מעוצב")
 
     latest_items = fetch_latest_statuses()
 
-    title("שלב 2: הורדת תוכן הסטטוסים האחרונים")
+    title("שלב 2: הורדת טקסט ומדיה")
     text_blocks: list[str] = []
-    downloaded_files: list[Path] = []
+    cards_data: list[dict] = []
     seen_urls: set[str] = set()
     seq = 0
 
@@ -453,18 +639,9 @@ def main() -> None:
             if line.strip() and not is_junk_text(line)
         ]
         clean_txt = "\n".join(clean_lines)
-
         media_list = item.get("media") or []
-        kind = "טקסט בלבד" if (clean_txt and not media_list) else "מדיה/סטטוס"
-        log(f"\n--- סטטוס אחרון #{idx} ({short_id}) [{kind}] ---")
 
-        if clean_txt:
-            header = f"=== סטטוס #{idx} ({short_id}) ==="
-            if item.get("created_at"):
-                header += f" | {item['created_at']}"
-            text_blocks.append(f"{header}\n{clean_txt}\n")
-            log(f"טקסט נשמר ({len(clean_txt)} תווים).")
-
+        item_files: list[Path] = []
         for m_url in media_list:
             if m_url in seen_urls:
                 continue
@@ -472,23 +649,37 @@ def main() -> None:
             seq += 1
             saved = download_media_file(m_url, f"latest_{idx}_{short_id}", seq)
             if saved:
-                downloaded_files.append(saved)
+                item_files.append(saved)
+
+        if clean_txt:
+            header = f"=== סטטוס #{idx} ({short_id}) ==="
+            if item.get("created_at"):
+                header += f" | {item['created_at']}"
+            text_blocks.append(f"{header}\n{clean_txt}\n")
+
+        if clean_txt or item_files:
+            cards_data.append(
+                {
+                    "num": idx,
+                    "short_id": short_id,
+                    "created_at": item.get("created_at") or "",
+                    "text": clean_txt,
+                    "files": item_files,
+                }
+            )
 
     full_text = "\n".join(text_blocks).strip()
     if full_text:
         TEXT_FILE.write_text(full_text, encoding="utf-8")
-        log(f"\nטקסט נקי נשמר לקובץ: {TEXT_FILE}")
-    else:
-        log("\nלא נמצא טקסט סטטוס נקי להצגה.")
 
-    attachments = ([TEXT_FILE] if full_text else []) + downloaded_files
-    if attachments:
+    if cards_data:
+        html_path, large_files = build_html_feed(cards_data)
+        attachments = [html_path] + large_files
         send_batches_by_email(full_text, attachments)
     else:
-        log("\nאין קבצים או טקסט לשליחה — מדלג על שליחת מייל.")
+        log("\nלא נמצאו סטטוסים או מדיה לשליחה.")
 
     title("התהליך הסתיים")
-    log(f"סטטוסים אחרונים שעובדו: {len(latest_items)} | קבצי מדיה שנשמרו: {len(downloaded_files)}")
 
 
 if __name__ == "__main__":
