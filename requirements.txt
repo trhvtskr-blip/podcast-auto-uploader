@@ -1,8 +1,8 @@
 google-api-python-client
 google-auth
 google-auth-oauthlib
-goo
-feedparsergle-auth-httplib2
+google-auth-httplib2
+feedparser
 requests
 yt-dlp
 convertdate
