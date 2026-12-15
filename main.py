@@ -1,44 +1,32 @@
 import os
-import json
-from google.oauth2 import service_account
+import glob
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 def main():
-    key_text = os.environ.get("GOOGLE_DRIVE_KEY", "")
-    folder_id = os.environ.get("DRIVE_FOLDER_ID", "")
-    if not key_text or not folder_id:
-        print("חסר מפתח או מזהה תיקייה")
-        return
-
-    info = json.loads(key_text)
-    creds = service_account.Credentials.from_service_account_info(
-        info, scopes=["https://www.googleapis.com/auth/drive"]
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ["GOOGLE_OAUTH_REFRESH_TOKEN"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["GOOGLE_OAUTH_CLIENT_ID"],
+        client_secret=os.environ["GOOGLE_OAUTH_CLIENT_SECRET"],
+        scopes=["https://www.googleapis.com/auth/drive"]
     )
     service = build("drive", "v3", credentials=creds)
-
-    tracks = "tracks"
-    if not os.path.isdir(tracks):
-        print("אין קבצים בתיקיית tracks")
-        return
-
-    files = [f for f in os.listdir(tracks) if os.path.isfile(os.path.join(tracks, f))]
-    if not files:
-        print("אין קבצים בתיקיית tracks")
-        return
-
-    for name in files:
-        path = os.path.join(tracks, name)
-        print(f"מעלה: {name}")
-        media = MediaFileUpload(path, resumable=True)
+    folder_id = os.environ["DRIVE_FOLDER_ID"]
+    files = sorted(glob.glob("*.mp3"))
+    print(f"נמצאו {len(files)} קבצים")
+    for path in files:
+        print(f"מעלה: {path}")
+        media = MediaFileUpload(path, mimetype="audio/mpeg", resumable=True)
         service.files().create(
-            body={"name": name, "parents": [folder_id]},
+            body={"name": os.path.basename(path), "parents": [folder_id]},
             media_body=media,
             fields="id"
         ).execute()
-        print(f"הועלה: {name}")
-
-    print("סיום העלאה")
+        print(f"הועלה: {path}")
+    print("סיום")
 
 if __name__ == "__main__":
     main()
