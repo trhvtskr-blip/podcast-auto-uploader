@@ -15,7 +15,7 @@ def main():
     )
     service = build("drive", "v3", credentials=creds)
     folder_id = os.environ["DRIVE_FOLDER_ID"]
-    files = sorted(glob.glob("*.mp3"))
+    files = sorted(glob.glob("**/*.mp3", recursive=True))
     print(f"נמצאו {len(files)} קבצים")
     for path in files:
         print(f"מעלה: {path}")
