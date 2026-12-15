@@ -2,7 +2,9 @@ name: podcast-drive
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "30 4 * * *"
+    - cron: "0 12 * * *"
+    - cron: "0 20 * * *"
 jobs:
   upload:
     runs-on: ubuntu-latest
@@ -21,3 +23,10 @@ jobs:
           GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
         run: python main.py
+      - name: Save history to GitHub
+        run: |
+          git config user.name "podcast-bot"
+          git config user.email "podcast-bot@users.noreply.github.com"
+          git add uploaded_history.txt
+          git diff --cached --quiet || git commit -m "עדכון היסטוריה"
+          git push
