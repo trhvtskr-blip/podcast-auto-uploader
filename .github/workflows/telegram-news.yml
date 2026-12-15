@@ -13,7 +13,7 @@ permissions:
 jobs:
   telegram-news-job:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 
@@ -24,25 +24,24 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4
+          pip install -r requirements.txt
 
-      - name: Run telegram_news.py
+      - name: Run telegram_drive.py
         env:
           PYTHONUNBUFFERED: "1"
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          TO_EMAIL: ${{ secrets.TO_EMAIL }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-        run: python3 telegram_news.py
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          TELEGRAM_DRIVE_FOLDER_ID: ${{ secrets.TELEGRAM_DRIVE_FOLDER_ID }}
+        run: python3 telegram_drive.py
 
       - name: Commit Telegram history
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git pull --rebase || true
-          git add podcasts/downloaded_telegram.txt || true
+          git add telegram_history.txt || true
           if ! git diff --cached --quiet; then
             git commit -m "Update Telegram history"
             git push
