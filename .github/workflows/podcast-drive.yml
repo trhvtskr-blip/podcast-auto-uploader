@@ -1,10 +1,10 @@
-name: podcast-drive
+name: Podcast Drive Upload
 on:
-  workflow_dispatch:
   schedule:
-    - cron: "30 4 * * *"
-    - cron: "0 12 * * *"
-    - cron: "0 20 * * *"
+    - cron: '30 4 * * *'
+    - cron: '0 12 * * *'
+    - cron: '0 20 * * *'
+  workflow_dispatch:
 jobs:
   upload:
     runs-on: ubuntu-latest
@@ -12,21 +12,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+          python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python rss_podcasts.py
-      - name: Upload to Drive
+      - run: python main.py
         env:
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
           GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
-          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
-        run: python main.py
-      - name: Save history to GitHub
-        run: |
-          git config user.name "podcast-bot"
-          git config user.email "podcast-bot@users.noreply.github.com"
-          git add uploaded_history.txt
-          git diff --cached --quiet || git commit -m "עדכון היסטוריה"
-          git push
+      - run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add uploaded_history.txt || true
+          git commit -m "Update history" || echo "No changes"
+          git push || echo "Push failed"
