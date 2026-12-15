@@ -5,7 +5,6 @@ import requests
 import feedparser
 from datetime import datetime
 
-# --- 8 הפודקאסטים - RSS ---
 RSS_FEEDS = {
     "Nadav_Perry": "https://anchor.fm/s/10ea64dc0/podcast/rss",
     "Tzemed_Reim": "https://anchor.fm/s/11479e1e4/podcast/rss",
@@ -26,10 +25,21 @@ def clean_name(text):
     return text.strip()[:100]
 
 def load_history():
+    history = set()
     if os.path.exists(HISTORY):
         with open(HISTORY, encoding="utf-8") as f:
-            return set([l.strip() for l in f if l.strip()])
-    return set()
+            for l in f:
+                if l.strip():
+                    history.add(l.strip())
+    if os.path.exists("downloaded.json"):
+        try:
+            with open("downloaded.json", encoding="utf-8") as f:
+                old = json.load(f)
+                for t in old:
+                    history.add(t)
+        except:
+            pass
+    return history
 
 def save_history(history):
     with open(HISTORY, "w", encoding="utf-8") as f:
@@ -73,34 +83,37 @@ def get_hebrew_date_str():
 def main():
     os.makedirs(TRACKS, exist_ok=True)
     history = load_history()
+    service = get_drive_service()
+    drive_folder_id = os.environ.get("DRIVE_FOLDER_ID")
     new_files = []
+    old_count = 0
+    new_count = 0
 
-    # חלק 1 - מוריד
     for name, url in RSS_FEEDS.items():
-        print(f"--- Fetching RSS for: {name} ---")
+        print(f"=== בודק את {name} ===")
         try:
             r = requests.get(url, timeout=30, headers=HEADERS)
-            print(f"[{name}] status={r.status_code}")
             feed = feedparser.parse(r.content)
         except Exception as e:
-            print(f"[RSS error] {name}: {e}")
+            print(f"[שגיאה] {name}: {e}")
             continue
-
         for entry in feed.entries[:2]:
             title = entry.get("title", "פרק")
+            filename = f"{name} - {clean_name(title)}.mp3"
             if title in history:
-                print(f"Already uploaded: {title}")
+                print(f"ישן - כבר הועלה, מדלג: {title}")
+                old_count += 1
                 continue
+            print(f"חדש - מוריד עכשיו: {title}")
+            new_count += 1
             audio_url = ""
             if entry.get("enclosures"):
                 audio_url = entry.enclosures[0].get("href", "")
             if not audio_url:
                 audio_url = entry.get("link", "")
-            print(f"Downloading: {title}")
             try:
                 resp = requests.get(audio_url, timeout=60, stream=True, headers=HEADERS)
                 resp.raise_for_status()
-                filename = f"{name} - {clean_name(title)}.mp3"
                 path = os.path.join(TRACKS, filename)
                 with open(path, "wb") as f:
                     for chunk in resp.iter_content(chunk_size=8192):
@@ -108,19 +121,18 @@ def main():
                             f.write(chunk)
                 new_files.append((filename, path))
                 history.add(title)
-                print(f"נשמר: {filename}")
+                print(f"חדש - ירד בהצלחה: {filename}")
             except Exception as e:
-                print(f"[Download error] {name}: {e}")
+                print(f"[שגיאה בהורדה] {name}: {e}")
+
+    print(f"=== סיכום בדיקה: {new_count} חדשים, {old_count} ישנים ===")
 
     if not new_files:
-        print("No new files to upload")
+        print("אין חדשים - לא מעלה כלום לדרייב")
         save_history(history)
         return
 
-    # חלק 2 - מעלה לדרייב
     from googleapiclient.http import MediaFileUpload
-    service = get_drive_service()
-    drive_folder_id = os.environ.get("DRIVE_FOLDER_ID")
     try:
         res = service.files().list(q=f"'{drive_folder_id}' in parents and mimeType='application/vnd.google-apps.folder'", fields="files(name)").execute()
         count = len([f for f in res.get("files", []) if f["name"].startswith("העלאה")])
@@ -128,12 +140,12 @@ def main():
         count = 0
     hebrew_date, greg = get_hebrew_date_str()
     folder_name = f"העלאה {count+1} - {hebrew_date} - {greg}"
-    print(f"Creating folder: {folder_name}")
+    print(f"יוצר תיקייה חדשה בדרייב: {folder_name}")
     folder = service.files().create(body={"name": folder_name, "mimeType": "application/vnd.google-apps.folder", "parents": [drive_folder_id]}, fields="id").execute()
     folder_id = folder.get("id")
 
     for fname, fpath in new_files:
-        print(f"Uploading {fname}")
+        print(f"מעלה לדרייב: {fname}")
         media = MediaFileUpload(fpath, mimetype="audio/mpeg", resumable=True)
         service.files().create(body={"name": fname, "parents": [folder_id]}, media_body=media, fields="id").execute()
         try:
@@ -142,7 +154,7 @@ def main():
             pass
 
     save_history(history)
-    print(f"Done, uploaded {len(new_files)} files to {folder_name}")
+    print(f"סיום: {len(new_files)} חדשים הועלו ל-{folder_name}")
 
 if __name__ == "__main__":
     main()
