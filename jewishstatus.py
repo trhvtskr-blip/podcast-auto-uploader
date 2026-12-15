@@ -21,13 +21,14 @@ POST_URLS = [
     "https://jewishstatus.com/c/הסטטוס-של-וועלווא?post=380dcdd2-6333-43c0-8561-31ca62daf77f",
 ]
 
-LATEST_COUNT = 5
+LATEST_COUNT = 20
 MAX_MAIL_MB = 20
 MAX_EMBED_MB = 12
 
 OUTPUT_DIR = Path("downloads")
 OUTPUT_DIR.mkdir(exist_ok=True)
 HTML_FILE = OUTPUT_DIR / "latest_statuses.html"
+HISTORY_FILE = Path("jewishstatus_history.txt")
 
 USER_AGENT = (
     "Mozilla/5.0 (Linux; Android 13) "
@@ -47,23 +48,40 @@ MIME_BY_EXT = {
     ".html": ("text", "html"),
 }
 
-
 def log(msg: str) -> None:
     print(msg, flush=True)
-
 
 def title(text: str) -> None:
     log("\n" + "=" * 65)
     log(text)
     log("=" * 65)
 
+# --- חדש: היסטוריה ---
+def load_history() -> set[str]:
+    if not HISTORY_FILE.exists():
+        return set()
+    return {line.strip() for line in HISTORY_FILE.read_text(encoding="utf-8").splitlines() if line.strip()}
+
+def save_history(new_ids: list[str]) -> None:
+    if not new_ids:
+        return
+    old = load_history()
+    all_ids = old | set(new_ids)
+    HISTORY_FILE.write_text("\n".join(sorted(all_ids)) + "\n", encoding="utf-8")
+    log(f"היסטוריה נשמרה: {len(new_ids)} חדשים, סה״כ {len(all_ids)}")
+
+def extract_post_id(url: str) -> str:
+    qs = parse_qs(urlparse(url).query)
+    raw = qs.get("post", [""])[0]
+    if raw:
+        return raw.strip()
+    return unquote(url).strip()
 
 def extract_label(url: str, fallback: str) -> str:
     qs = parse_qs(urlparse(url).query)
     raw = qs.get("post", [""])[0]
     clean = re.sub(r"[^a-zA-Z0-9_-]", "", raw)
     return clean[:8] if clean else fallback
-
 
 def is_junk_image(url: str) -> bool:
     lower = url.lower()
@@ -79,7 +97,6 @@ def is_junk_image(url: str) -> bool:
             "contentsquare",
         )
     )
-
 
 def guess_extension(url: str, content_type: str) -> str:
     path = urlparse(url.split("?")[0]).path.lower()
@@ -105,7 +122,6 @@ def guess_extension(url: str, content_type: str) -> str:
         return ".gif"
 
     return ""
-
 
 def download_media_file(url: str, prefix: str, seq: int) -> Path | None:
     clean_url = url.split("?")[0]
@@ -160,7 +176,6 @@ def download_media_file(url: str, prefix: str, seq: int) -> Path | None:
         log(f"שגיאה בהורדת {clean_url[:100]}: {e}")
         return None
 
-
 def discover_targets(page) -> list[tuple[str, str]]:
     targets: list[tuple[str, str]] = []
     seen_urls: set[str] = set()
@@ -175,6 +190,10 @@ def discover_targets(page) -> list[tuple[str, str]]:
     try:
         page.goto(CREATOR_URL, wait_until="domcontentloaded", timeout=20000)
         page.wait_for_timeout(3500)
+        # גולל למטה כדי לטעון עוד סטטוסים
+        for _ in range(3):
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            page.wait_for_timeout(1500)
         hrefs = page.eval_on_selector_all(
             "a[href]",
             "els => els.map(e => e.href).filter(Boolean)",
@@ -195,7 +214,6 @@ def discover_targets(page) -> list[tuple[str, str]]:
             add_target(CREATOR_URL)
 
     return targets
-
 
 def collect_media_from_page(page, name: str, url: str) -> list[str]:
     log(f"\n--- בודק {name} ---")
@@ -237,7 +255,6 @@ def collect_media_from_page(page, name: str, url: str) -> list[str]:
 
     log(f"נמצאו {len(media_urls)} כתובות מדיה.")
     return media_urls
-
 
 def build_html_feed(cards: list[dict]) -> tuple[Path, list[Path]]:
     max_embed_bytes = MAX_EMBED_MB * 1024 * 1024
@@ -379,7 +396,6 @@ def build_html_feed(cards: list[dict]) -> tuple[Path, list[Path]]:
     log(f"נוצר קובץ HTML: {HTML_FILE} ({round(HTML_FILE.stat().st_size / 1024 / 1024, 2)} MB)")
     return HTML_FILE, external_large_files
 
-
 def get_smtp_config() -> tuple[str, int, str, str, str]:
     host = (
         os.getenv("SMTP_SERVER")
@@ -406,7 +422,6 @@ def get_smtp_config() -> tuple[str, int, str, str, str]:
         or user
     ).strip()
     return host, port, user, password, recipient
-
 
 def send_batches_by_email(files: list[Path]) -> None:
     title("שליחה למייל (Gmail)")
@@ -466,14 +481,17 @@ def send_batches_by_email(files: list[Path]) -> None:
 
     log("השליחה למייל הסתיימה בהצלחה!")
 
-
 def main() -> None:
     title("הורדת מדיה מ-JewishStatus והטמעה ב-HTML")
+
+    history = load_history()
+    log(f"היסטוריה קיימת: {len(history)} סטטוסים כבר הורדו")
 
     cards_data: list[dict] = []
     downloaded_files: list[Path] = []
     seen_media_urls: set[str] = set()
     seq_counter = 0
+    new_post_ids: list[str] = []
 
     with sync_playwright() as p:
         log("מפעיל דפדפן Chromium...")
@@ -485,7 +503,24 @@ def main() -> None:
         page = context.new_page()
         page.set_default_timeout(20000)
 
-        targets = discover_targets(page)
+        all_targets = discover_targets(page)
+        log(f"נמצאו {len(all_targets)} סטטוסים אחרונים באתר")
+
+        # סינון לפי היסטוריה - רק חדשים
+        targets = []
+        skipped = 0
+        for label, url in all_targets:
+            pid = extract_post_id(url)
+            if pid and pid in history:
+                skipped += 1
+                continue
+            targets.append((label, url))
+        log(f"מדלג על {skipped} ישנים, נשארו {len(targets)} חדשים להורדה")
+
+        if not targets:
+            log("אין סטטוסים חדשים - לא מוריד ולא שולח כלום")
+            browser.close()
+            return
 
         for idx, (label, target_url) in enumerate(targets, start=1):
             try:
@@ -510,6 +545,9 @@ def main() -> None:
                             "files": item_files,
                         }
                     )
+                    pid = extract_post_id(target_url)
+                    if pid:
+                        new_post_ids.append(pid)
             except Exception as e:
                 log(f"שגיאה ב-{label}: {e}")
 
@@ -518,12 +556,13 @@ def main() -> None:
     if downloaded_files:
         html_path, large_files = build_html_feed(cards_data)
         send_batches_by_email([html_path] + large_files)
+        # שומר היסטוריה רק אחרי הצלחה
+        save_history(new_post_ids)
     else:
         log("\nלא נשמרו קובצי מדיה חדשים לשליחה.")
 
     title("התהליך הסתיים")
     log(f"סה״כ קבצי מדיה שנשמרו: {len(downloaded_files)}")
-
 
 if __name__ == "__main__":
     main()
