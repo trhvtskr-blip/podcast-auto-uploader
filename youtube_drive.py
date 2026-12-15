@@ -1,235 +1,251 @@
 import os
 import re
 import json
-import subprocess
-import urllib.request
+import requests
 import feedparser
 from datetime import datetime
-from zoneinfo import ZoneInfo
-from convertdate import hebrew
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
+
+# ===== רשימת שרתים חדשה - פיפד =====
+PIPED_INSTANCES = [
+    "https://api.piped.private.coffee",
+    "https://pipedapi.wireway.ch",
+    "https://pipedapi.nosebs.ru",
+    "https://pipedapi.leptons.xyz",
+    "https://pipedapi.kavin.rocks",
+    "https://pipedapi-libre.kavin.rocks",
+]
 
 CHANNELS = [
-    {"name": "עמית סגל", "type": "handle", "handle": "amitsegalnews"},
-    {"name": "לאומנות", "type": "channel_id", "channel_id": "UCHIFpmAnJMX57gU2X1usZ_A"},
-    {"name": "עודד הרוש", "type": "playlist", "playlist_id": "PLTZug04_T3wP0q3oCTU8FmRvXAEgzQMq_"},
-    {"name": "הקברניט", "type": "playlist", "playlist_id": "PLcv3NFnLaZVasCHfk6TUJ57_RM_BnlPHB"},
+    {"name": "עמית סגל", "rss": "https://www.youtube.com/feeds/videos.xml?channel_id=UCodPVg2MpjNdCKd6Zrv78Jg"},
+    {"name": "לאומנות", "rss": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHIFpmAnJMX57gU2X1usZ_A"},
+    {"name": "עודד הרוש", "rss": "https://www.youtube.com/feeds/videos.xml?playlist_id=PLTZug04_T3wP0q3oCTU8FmRvXAEgzQMq_"},
+    {"name": "הקברניט", "rss": "https://www.youtube.com/feeds/videos.xml?playlist_id=PLcv3NFnLaZVasCHfk6TUJ57_RM_BnlPHB"},
 ]
 
 HISTORY_FILE = "youtube_history.txt"
+DOWNLOAD_DIR = "downloads"
+os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
-PIPED_INSTANCES = [
-    "https://pipedapi.kavin.rocks",
-    "https://pipedapi-libre.kavin.rocks",
-    "https://pipedapi.adminforge.de",
-    "https://pipedapi.leptons.xyz",
-]
+# ===== עוגיות =====
+def get_cookies_file():
+    cookies = os.environ.get("YOUTUBE_COOKIES", "")
+    if cookies and "youtube" in cookies.lower():
+        with open("cookies_tmp.txt", "w", encoding="utf-8") as f:
+            f.write(cookies)
+        print("Cookies loaded")
+        return "cookies_tmp.txt"
+    print("No cookies found")
+    return None
 
-def log(msg):
-    print(msg, flush=True)
-
-def sanitize_filename(name):
-    if not name:
-        return "episode"
-    cleaned = re.sub(r'[\\/*?:"<>|]', "_", str(name))
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned[:120] or "episode"
-
+# ===== היסטוריה =====
 def load_history():
-    if not os.path.exists(HISTORY_FILE):
-        return set()
-    with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-        return {line.strip() for line in f if line.strip()}
+    if os.path.exists(HISTORY_FILE):
+        with open(HISTORY_FILE, encoding="utf-8") as f:
+            return set([l.strip() for l in f if l.strip()])
+    return set()
 
-def save_history(entry):
-    with open(HISTORY_FILE, "a", encoding="utf-8") as f:
-        f.write(f"{entry}\n")
+def save_history(history):
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        for vid in sorted(history):
+            f.write(vid + "\n")
 
-def get_channel_id_from_handle(handle):
-    try:
-        url = f"https://www.youtube.com/@{handle}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-        m = re.search(r'"channelId":"(UC[^"]+)"', html)
-        if m:
-            return m.group(1)
-        m2 = re.search(r'"browseId":"(UC[^"]+)"', html)
-        if m2:
-            return m2.group(1)
-    except Exception as e:
-        log(f"Could not resolve handle {handle}: {e}")
-    return None
+def clean_name(name):
+    return re.sub(r'[\\/:*?"<>|]', '', name).strip()[:100]
 
-def get_feed_url(ch):
-    if ch["type"] == "channel_id":
-        return f"https://www.youtube.com/feeds/videos.xml?channel_id={ch['channel_id']}"
-    if ch["type"] == "playlist":
-        return f"https://www.youtube.com/feeds/videos.xml?playlist_id={ch['playlist_id']}"
-    if ch["type"] == "handle":
-        cid = get_channel_id_from_handle(ch["handle"])
-        if cid:
-            log(f"Resolved {ch['handle']} to {cid}")
-            return f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"
-        return None
-    return None
+def get_video_id(entry):
+    link = entry.get("link", "")
+    m = re.search(r'v=([A-Za-z0-9_-]{11})', link)
+    if m:
+        return m.group(1)
+    yt_id = entry.get("yt_videoid", "")
+    return yt_id
 
-def get_latest_videos(ch):
-    feed_url = get_feed_url(ch)
-    if not feed_url:
-        log(f"No feed URL for {ch['name']}")
-        return []
-    log(f"Fetching RSS for {ch['name']}: {feed_url}")
-    feed = feedparser.parse(feed_url)
-    videos = []
-    for e in feed.entries[:2]:
-        vid = ""
-        if "yt_videoid" in e:
-            vid = e.yt_videoid
-        elif "id" in e and "yt:video:" in e.id:
-            vid = e.id.split("yt:video:")[-1]
-        elif "link" in e and "v=" in e.link:
-            vid = e.link.split("v=")[-1].split("&")[0]
-        if not vid:
-            continue
-        videos.append({"id": vid, "title": e.get("title", vid), "url": f"https://www.youtube.com/watch?v={vid}"})
-    log(f"Found {len(videos)} latest for {ch['name']}")
-    return videos
-def try_piped_download(video_id, base_path):
+# ===== הורדה דרך פיפד - בלי עוגיות =====
+def download_via_piped(video_id, out_path):
     for instance in PIPED_INSTANCES:
         try:
-            api_url = f"{instance}/streams/{video_id}"
-            log(f"Trying Piped {instance} for {video_id}")
-            req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            audio_streams = data.get("audioStreams") or []
-            if not audio_streams:
+            print(f"Trying Piped {instance} for {video_id}")
+            r = requests.get(f"{instance}/streams/{video_id}", timeout=20)
+            if r.status_code != 200:
+                print(f"Piped {instance} failed: HTTP {r.status_code}")
                 continue
-            audio_streams.sort(key=lambda x: x.get("bitrate", 0) or 0, reverse=True)
-            audio_url = audio_streams[0].get("url")
+            data = r.json()
+            audios = data.get("audioStreams", [])
+            if not audios:
+                print(f"Piped {instance} no audio")
+                continue
+            # הכי איכותי קודם
+            audios = sorted(audios, key=lambda x: x.get("bitrate", 0), reverse=True)
+            audio_url = audios[0].get("url")
             if not audio_url:
                 continue
-            tmp_path = base_path + ".tmp_audio"
-            req2 = urllib.request.Request(audio_url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req2, timeout=120) as r2, open(tmp_path, "wb") as out:
-                while True:
-                    chunk = r2.read(1024 * 256)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-            if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) < 10000:
+            print(f"Downloading audio from Piped {instance}")
+            resp = requests.get(audio_url, timeout=120, stream=True)
+            if resp.status_code != 200:
                 continue
-            mp3_file = base_path + ".mp3"
-            res = subprocess.run(["ffmpeg", "-y", "-i", tmp_path, "-c:a", "libmp3lame", "-b:a", "128k", mp3_file], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-            if res.returncode == 0 and os.path.exists(mp3_file) and os.path.getsize(mp3_file) > 0:
-                log(f"MP3 ready via Piped {instance}")
-                return mp3_file
+            with open(out_path, "wb") as f:
+                for chunk in resp.iter_content(chunk_size=8192):
+                    if chunk:
+                        f.write(chunk)
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 10000:
+                print(f"Piped success {instance}")
+                return True
         except Exception as e:
-            log(f"Piped {instance} failed: {e}")
+            print(f"Piped {instance} failed: {e}")
             continue
-    return None
+    return False
 
-def try_ytdlp_download(video_url, base_path):
+# ===== הורדה דרך yt-dlp - עם עוגיות =====
+def download_via_ytdlp(video_id, out_path, cookies_file):
     try:
         import yt_dlp
     except Exception as e:
-        log(f"yt-dlp not available: {e}")
-        return None
-    for client in ["web", "tv", "ios", "android"]:
-        log(f"Trying yt-dlp client {client} for {video_url}")
-        opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "ignoreerrors": True,
-            "outtmpl": base_path + ".%(ext)s",
-            "format": "bestaudio/best",
-            "extractor_args": {"youtube": {"player_client": [client], "player_skip": ["configs"]}},
-            "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "128"}],
-        }
-        cookies = os.environ.get("YOUTUBE_COOKIES", "").strip()
-        if cookies and "youtube.com" in cookies:
-            cpath = "cookies_tmp.txt"
-            with open(cpath, "w", encoding="utf-8") as f:
-                f.write(cookies)
-            opts["cookiefile"] = cpath
+        print(f"yt-dlp import failed: {e}")
+        return False
+
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    clients = ["web", "tv", "ios", "android"]
+    for client in clients:
         try:
+            print(f"Trying yt-dlp client {client} for {url}")
+            opts = {
+                "format": "bestaudio/best",
+                "outtmpl": out_path.replace(".mp3", ""),
+                "quiet": False,
+                "noplaylist": True,
+                "impersonate": client,
+                "postprocessors": [{
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "192",
+                }],
+            }
+            if cookies_file:
+                opts["cookiefile"] = cookies_file
             with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([video_url])
+                ydl.download([url])
+            # yt-dlp יוצר קובץ mp3
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 10000:
+                return True
+            # לפעמים השם שונה קצת
+            for f in os.listdir(DOWNLOAD_DIR):
+                if f.startswith(os.path.basename(out_path).replace(".mp3", "")) and f.endswith(".mp3"):
+                    os.rename(os.path.join(DOWNLOAD_DIR, f), out_path)
+                    return True
         except Exception as e:
-            log(f"yt-dlp {client} failed: {e}")
-        mp3_file = base_path + ".mp3"
-        if os.path.exists(mp3_file) and os.path.getsize(mp3_file) > 0:
-            return mp3_file
-    return None
+            print(f"yt-dlp {client} failed: {e}")
+            continue
+    return False
 
-def download_audio(video_id, video_url, base_path):
-    r = try_piped_download(video_id, base_path)
-    if r:
-        return r
-    log("Piped failed, trying yt-dlp fallback")
-    return try_ytdlp_download(video_url, base_path)
-
+# ===== גוגל דרייב =====
 def get_drive_service():
-    creds = Credentials(None, refresh_token=os.environ["GOOGLE_OAUTH_REFRESH_TOKEN"], client_id=os.environ["GOOGLE_OAUTH_CLIENT_ID"], client_secret=os.environ["GOOGLE_OAUTH_CLIENT_SECRET"], token_uri="https://oauth2.googleapis.com/token")
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ.get("GOOGLE_OAUTH_REFRESH_TOKEN"),
+        client_id=os.environ.get("GOOGLE_OAUTH_CLIENT_ID"),
+        client_secret=os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET"),
+        token_uri="https://oauth2.googleapis.com/token",
+        scopes=["https://www.googleapis.com/auth/drive"],
+    )
     return build("drive", "v3", credentials=creds)
 
-def get_hebrew_str():
-    now = datetime.now(ZoneInfo("Asia/Jerusalem"))
-    hy, hm, hd = hebrew.from_gregorian(now.year, now.month, now.day)
-    if hebrew.leap(hy):
-        months = ["", "תשרי", "חשוון", "כסלו", "טבת", "שבט", "אדר א", "אדר ב", "ניסן", "אייר", "סיון", "תמוז", "אב", "אלול"]
-    else:
-        months = ["", "תשרי", "חשוון", "כסלו", "טבת", "שבט", "אדר", "ניסן", "אייר", "סיון", "תמוז", "אב", "אלול"]
-    return now, f"{hd} ב{months[hm]}"
+def get_hebrew_date_str():
+    try:
+        from convertdate import hebrew
+        today = datetime.now()
+        hy, hm, hd = hebrew.from_gregorian(today.year, today.month, today.day)
+        months = {
+            1: "ניסן", 2: "אייר", 3: "סיון", 4: "תמוז", 5: "אב", 6: "אלול",
+            7: "תשרי", 8: "חשוון", 9: "כסלו", 10: "טבת", 11: "שבט", 12: "אדר",
+            13: "אדר ב'"
+        }
+        # אותיות לגימטריה פשוטה ליום
+        letters = ["", "א'", "ב'", "ג'", "ד'", "ה'", "ו'", "ז'", "ח'", "ט'", "י'",
+                   "י\"א", "י\"ב", "י\"ג", "י\"ד", "ט\"ו", "ט\"ז", "י\"ז", "י\"ח", "י\"ט", "כ'",
+                   "כ\"א", "כ\"ב", "כ\"ג", "כ\"ד", "כ\"ה", "כ\"ו", "כ\"ז", "כ\"ח", "כ\"ט", "ל'"]
+        day_str = letters[hd] if hd < len(letters) else str(hd)
+        year_str = f"תשפ\"{chr(1488 + (hy % 100 // 10))}{chr(1488 + (hy % 10))}" if False else str(hy)
+        # תאריך עברי מלא פשוט
+        hebrew_date = f"{day_str} {months.get(hm, '')} תשפ\"ז"
+        greg = today.strftime("%d.%m.%Y")
+        return hebrew_date, greg
+    except Exception as e:
+        print(f"Hebrew date failed: {e}")
+        return datetime.now().strftime("%d.%m.%Y"), datetime.now().strftime("%d.%m.%Y")
 
-def upload_to_drive(service, local_path, channel_name, title, now, hebrew_str):
-    folder_name = f"יוטיוב - {channel_name} - {hebrew_str} - {now.strftime('%d.%m.%Y')}"
-    folder = service.files().create(body={"name": folder_name, "mimeType": "application/vnd.google-apps.folder", "parents": [os.environ["DRIVE_FOLDER_ID"]]}, fields="id").execute()
-    folder_id = folder.get("id")
-    file_name = f"{sanitize_filename(channel_name)} - {sanitize_filename(title)}.mp3"
-    media = MediaFileUpload(local_path, mimetype="audio/mpeg", resumable=True)
-    service.files().create(body={"name": file_name, "parents": [folder_id]}, media_body=media, fields="id").execute()
-    log(f"Uploaded {file_name} to {folder_name}")
+def main():
+    cookies_file = get_cookies_file()
+    history = load_history()
+    drive_folder_id = os.environ.get("DRIVE_FOLDER_ID")
+    service = get_drive_service()
 
-def process_channel(ch, service, history, now, hebrew_str):
-    videos = get_latest_videos(ch)
-    for v in videos:
-        eid = f"yt:{ch['name']}:{v['id']}"
-        if eid in history:
-            log(f"Already uploaded, skipping: {v['title']}")
-            continue
-        log(f"Downloading: {v['title']}")
-        base = f"dl_{sanitize_filename(ch['name'])}_{v['id']}"
-        mp3 = download_audio(v["id"], v["url"], base)
-        if not mp3:
-            log(f"Failed to download {v['title']}")
-            continue
+    new_files = []  # רשימה של (שם קובץ, נתיב מקומי, שם ערוץ)
+
+    for ch in CHANNELS:
+        print(f"Fetching RSS for {ch['name']}: {ch['rss']}")
         try:
-            upload_to_drive(service, mp3, ch["name"], v["title"], now, hebrew_str)
-            save_history(eid)
-            history.add(eid)
+            feed = feedparser.parse(ch["rss"])
         except Exception as e:
-            log(f"Upload failed for {v['title']}: {e}")
-        finally:
-            try:
-                if os.path.exists(mp3):
-                    os.remove(mp3)
-            except OSError:
-                pass
+            print(f"RSS failed for {ch['name']}: {e}")
+            continue
+        entries = feed.entries[:2]
+        print(f"Found {len(entries)} latest for {ch['name']}")
+        for entry in entries:
+            video_id = get_video_id(entry)
+            title = entry.get("title", video_id)
+            if not video_id:
+                continue
+            if video_id in history:
+                print(f"Already in history, skip: {title}")
+                continue
+            print(f"Downloading: {title}")
+            safe = clean_name(f"{ch['name']} - {title}")
+            out_path = os.path.join(DOWNLOAD_DIR, safe + ".mp3")
+
+            ok = download_via_piped(video_id, out_path)
+            if not ok:
+                print("Piped failed, trying yt-dlp fallback")
+                ok = download_via_ytdlp(video_id, out_path, cookies_file)
+
+            if ok:
+                print(f"Downloaded OK: {title}")
+                new_files.append((safe + ".mp3", out_path, ch["name"]))
+                history.add(video_id)
+            else:
+                print(f"Failed to download {title}")
+
+    if not new_files:
+        print("No new files to upload")
+        save_history(history)
+        return
+
+    # יצירת תיקיית העלאה עם תאריך עברי
+    from googleapiclient.http import MediaFileUpload
+    # מספר העלאה - סופרים כמה תיקיות העלאה כבר יש
+    try:
+        res = service.files().list(q=f"'{drive_folder_id}' in parents and mimeType='application/vnd.google-apps.folder'", fields="files(name)").execute()
+        count = len([f for f in res.get("files", []) if f["name"].startswith("העלאה")])
+    except Exception:
+        count = 0
+    hebrew_date, greg = get_hebrew_date_str()
+    folder_name = f"העלאה {count+1} - {hebrew_date} - {greg}"
+    print(f"Creating folder: {folder_name}")
+    folder = service.files().create(body={"name": folder_name, "mimeType": "application/vnd.google-apps.folder", "parents": [drive_folder_id]}, fields="id").execute()
+    folder_id = folder.get("id")
+
+    for fname, fpath, ch_name in new_files:
+        print(f"Uploading {fname}")
+        media = MediaFileUpload(fpath, mimetype="audio/mpeg", resumable=True)
+        service.files().create(body={"name": fname, "parents": [folder_id]}, media_body=media, fields="id").execute()
+        try:
+            os.remove(fpath)
+        except:
+            pass
+
+    save_history(history)
+    print(f"Done, uploaded {len(new_files)} files to {folder_name}")
 
 if __name__ == "__main__":
-    history = load_history()
-    service = get_drive_service()
-    now, hebrew_str = get_hebrew_str()
-    for ch in CHANNELS:
-        try:
-            process_channel(ch, service, history, now, hebrew_str)
-        except Exception as e:
-            log(f"Error in {ch['name']}: {e}")
+    main()
