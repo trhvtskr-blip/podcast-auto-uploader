@@ -38,10 +38,10 @@ jobs:
         run: |
           python telegram_drive.py
 
-      - name: Save history back to GitHub
+      - name: Save history back to 【entity-GitHub¦canonical_name=GitHub】
         run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          git add telegram_history.txt || true
+          git config user.name "【entity-github¦canonical_name=GitHub】-actions"
+          git config user.email "【entity-github¦canonical_name=GitHub】-actions@【entity-github¦canonical_name=GitHub】.com"
+          git add telegram_history.txt telegram_last_run.txt || true
           git commit -m "עדכון היסטוריית טלגרם" || echo "אין מה לשמור"
           git push || echo "לא הצליח לדחוף - לא נורא"
