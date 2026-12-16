@@ -1,10 +1,9 @@
 import base64
 import html
 import os
-import re
-import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
+import re
 import requests
 from bs4 import BeautifulSoup
 
@@ -152,14 +151,11 @@ def main():
             r = requests.get(f"https://t.me/s/{username}", headers=HEADERS, timeout=30)
             soup = BeautifulSoup(r.text, "html.parser")
             messages = soup.find_all("div", class_="tgme_widget_message")
-            # לוקח רק את האחרונות - כמו שהיה בבוקר
             new_for_channel = 0
             for msg_div in reversed(messages):
-                # מזהה הודעה
                 post_link = msg_div.find("a", class_="tgme_widget_message_date")
                 post_id = ""
                 if post_link and post_link.get("href"):
-                    # https://t.me/username/12345
                     parts = post_link["href"].strip("/").split("/")
                     if parts:
                         post_id = parts[-1]
@@ -169,12 +165,10 @@ def main():
                 if msg_key in history:
                     continue
 
-                # טקסט
                 text_div = msg_div.find("div", class_="tgme_widget_message_text")
                 text = text_div.get_text("\n", strip=False) if text_div else ""
                 text_html = f'<div class="text">{html.escape(text)}</div>' if text.strip() else ""
 
-                # תמונה
                 media_html = ""
                 photo_wrap = msg_div.find("a", class_="tgme_widget_message_photo_wrap")
                 if photo_wrap and photo_wrap.get("style"):
@@ -189,7 +183,6 @@ def main():
                             total_bytes += len(data)
                             log(f"תמונה ירדה: {username}_{post_id}.jpg")
 
-                # וידאו
                 if not media_html:
                     video_tag = msg_div.find("video")
                     if video_tag and video_tag.get("src"):
@@ -205,13 +198,11 @@ def main():
                 if not text_html and not media_html:
                     continue
 
-                # תאריך / שעה
                 date_str = ""
                 time_str = ""
                 if post_link and post_link.find("time"):
                     dt = post_link.find("time").get("datetime", "")
                     try:
-                        # 2026-12-16T08:32:00+00:00
                         dt_obj = datetime.fromisoformat(dt.replace("Z", "+00:00")) + timedelta(hours=2)
                         date_str = dt_obj.strftime("%d %B %Y")
                         time_str = dt_obj.strftime("%H:%M")
@@ -240,7 +231,6 @@ def main():
 
     log(f"סה״כ הורדו {total_photos} תמונות ו-{total_videos} סרטונים ({total_bytes/1024/1024:.1f} MB)")
 
-    # חלוקה ל-2 חלקים - כמו שהיה
     mid = (len(all_cards) + 1) // 2
     groups = [all_cards[:mid], all_cards[mid:]]
     if len(groups[1]) == 0:
@@ -248,8 +238,6 @@ def main():
 
     html_files = []
     first_channel = CHANNELS[0]["name"] if CHANNELS else "טלגרם"
-    now = datetime.now() + timedelta(hours=2)
-    date_str_file = now.strftime("%Y-%m-%d_%H-%M")
 
     for idx, group in enumerate(groups, start=1):
         html_text = build_html(group, idx, len(groups), first_channel)
@@ -257,18 +245,9 @@ def main():
         out.write_text(html_text, encoding="utf-8")
         html_files.append(out)
 
-    zip_name = f"telegram_news_{date_str_file}.zip"
-    zip_path = Path(zip_name)
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in html_files:
-            z.write(f, f.name)
-
-    # העלאה - לתוך תיקיית היום / טלגרם
+    # העלאה - רק HTML, בלי זיפ
     token = get_access_token()
     folder_id = get_daily_subfolder(token, "טלגרם")
-    # מעלה את הזיפ המוטמע
-    upload_to_drive(zip_path, token, folder_id)
-    # מעלה גם את ה-HTML עצמו כדי שתוכל לפתוח ישר בדרייב
     for f in html_files:
         upload_to_drive(f, token, folder_id)
 
