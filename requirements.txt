@@ -1,10 +1,6 @@
-google-api-python-client
-google-auth
-google-auth-oauthlib
-google-auth-httplib2
-feedparser
 requests
+feedparser
+telethon
 beautifulsoup4
-yt-dlp
-convertdate
 curl_cffi
+yt-dlp
