@@ -34,7 +34,6 @@ def log(msg):
     print(msg, flush=True)
 
 def israel_now():
-    # בגיטהאב השעון הוא UTC, בישראל +2 בחורף
     return datetime.utcnow() + timedelta(hours=2)
 
 def load_history():
@@ -50,17 +49,18 @@ def save_history(new_ids):
     HISTORY_FILE.write_text("\n".join(sorted(all_ids)) + "\n", encoding="utf-8")
 
 def load_last_run():
-    # אם אין קובץ - פעם ראשונה, לוקחים 12 שעות אחורה
     if not LAST_RUN_FILE.exists():
         return israel_now() - timedelta(hours=12)
     try:
         txt = LAST_RUN_FILE.read_text(encoding="utf-8").strip()
-        return datetime.fromisoformat(txt)
+        dt = datetime.fromisoformat(txt)
+        # תיקון: מורידים אזור זמן כדי שההשוואה תעבוד
+        return dt.replace(tzinfo=None)
     except:
         return israel_now() - timedelta(hours=12)
 
 def save_last_run(dt):
-    LAST_RUN_FILE.write_text(dt.isoformat(), encoding="utf-8")
+    LAST_RUN_FILE.write_text(dt.replace(tzinfo=None).isoformat(), encoding="utf-8")
     log(f"נשמר זמן הרצה אחרונה: {dt.strftime('%d-%m-%Y %H:%M')}")
 
 def get_access_token():
@@ -168,14 +168,13 @@ def get_msg_datetime(msg_div):
         dt_str = link.find("time").get("datetime", "")
         try:
             dt_obj = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-            # הופך לשעון ישראל
-            return dt_obj + timedelta(hours=2)
+            # תיקון כאן - זה מה שגרם לשגיאה בלוג: מורידים אזור זמן
+            return (dt_obj + timedelta(hours=2)).replace(tzinfo=None)
         except:
             pass
     return None
 
 def find_video_url(msg_div):
-    # 1. תגית video רגילה
     for v in msg_div.find_all("video"):
         if v.get("src"):
             return v.get("src")
@@ -184,7 +183,6 @@ def find_video_url(msg_div):
             return src_tag.get("src")
         if v.get("data-src"):
             return v.get("data-src")
-    # 2. כפתור נגן וידאו
     for a in msg_div.find_all("a", href=True):
         cls = " ".join(a.get("class", []))
         href = a["href"]
@@ -192,7 +190,6 @@ def find_video_url(msg_div):
             return href
         if ".mp4" in href and href.startswith("http"):
             return href
-    # 3. קובץ מצורף שהוא וידאו
     doc = msg_div.find("a", class_="tgme_widget_message_document_wrap")
     if doc and doc.get("href") and doc.get("href").startswith("http"):
         txt = doc.get_text().lower()
@@ -201,7 +198,6 @@ def find_video_url(msg_div):
     return None
 
 def fetch_channel_messages(username):
-    # מביא עד 3 עמודים אחורה כדי לא לפספס אם היו הרבה הודעות
     all_msgs = {}
     before = None
     for page in range(3):
@@ -218,7 +214,6 @@ def fetch_channel_messages(username):
                 pid = get_post_id(m)
                 if pid and pid not in all_msgs:
                     all_msgs[pid] = m
-            # לעמוד הבא - לוקחים את הכי ישן
             oldest = min([get_post_id(m) for m in msgs if get_post_id(m) > 0], default=0)
             if oldest == 0 or oldest == before:
                 break
@@ -228,21 +223,19 @@ def fetch_channel_messages(username):
         except Exception as e:
             log(f"שגיאה בטעינת עמוד {username}: {e}")
             break
-    # מסדר מהישן לחדש לפי מספר הודעה
     sorted_ids = sorted(all_msgs.keys())
     return [all_msgs[i] for i in sorted_ids]
 
 def main():
     history = load_history()
     last_run = load_last_run()
-    # חפיפה של 10 דקות כדי לא לפספס הודעה שנכתבה בדיוק בזמן הריצה - הכפילות נמנעת על ידי ההיסטוריה
     filter_time = last_run - timedelta(minutes=10)
     run_start = israel_now()
 
     log(f"הרצה אחרונה הייתה: {last_run.strftime('%d-%m-%Y %H:%M')}")
     log(f"מוריד רק הודעות אחרי: {filter_time.strftime('%d-%m-%Y %H:%M')}")
 
-    all_items = []  # (datetime, card_html)
+    all_items = []
     new_ids = []
     total_photos = 0
     total_videos = 0
@@ -262,10 +255,8 @@ def main():
                 if not post_id:
                     continue
                 msg_key = f"{username}:{post_id}"
-                # בדיקה 1: כבר הורדנו לפי מספר
                 if msg_key in history:
                     continue
-                # בדיקה 2: לפי שעה - זה התיקון שלך
                 msg_dt = get_msg_datetime(msg_div)
                 if msg_dt and msg_dt <= filter_time:
                     skipped_old += 1
@@ -278,7 +269,6 @@ def main():
                 text_html = f'<div class="text">{html.escape(text)}</div>' if text.strip() else ""
 
                 media_html = ""
-                # קודם מחפשים וידאו - כי לפעמים יש גם תמונת קאבר
                 video_url = find_video_url(msg_div)
                 if video_url:
                     data = download_bytes(video_url)
@@ -289,13 +279,11 @@ def main():
                         total_bytes += len(data)
                         log(f"סרטון ירד: {username}_{post_id} ({len(data)/1024/1024:.1f} MB)")
                     else:
-                        # סרטון גדול מדי או נכשל - לא מוותרים, שמים קישור לחיץ
                         link = f"https://t.me/{username}/{post_id}"
                         media_html = f'<a class="video-link" href="{link}" target="_blank">▶ לחץ לצפייה בסרטון בטלגרם - {display_name}</a>'
                         total_video_links += 1
                         log(f"סרטון גדול / נכשל, נשמר כקישור: {username}_{post_id}")
 
-                # אם אין וידאו - מחפשים תמונה
                 if not media_html:
                     photo_wrap = msg_div.find("a", class_="tgme_widget_message_photo_wrap")
                     if photo_wrap and photo_wrap.get("style"):
@@ -328,7 +316,6 @@ def main():
         save_last_run(run_start)
         return
 
-    # מסדר הכל לפי שעה - מהישן לחדש, כמו בטלגרם
     all_items.sort(key=lambda x: x[0])
     all_cards = []
     current_date = ""
@@ -354,7 +341,6 @@ def main():
         out.write_text(html_text, encoding="utf-8")
         html_files.append(out)
 
-    # העלאה - רק HTML, בלי זיפ
     token = get_access_token()
     folder_id = get_daily_subfolder(token, "טלגרם")
     for f in html_files:
