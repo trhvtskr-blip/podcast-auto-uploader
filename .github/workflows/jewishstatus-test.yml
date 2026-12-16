@@ -1,56 +1,48 @@
-name: JewishStatus Test
+name: JewishStatus - Drive
 
 on:
+  schedule:
+    - cron: '0 6 * * *'
+    - cron: '0 11 * * *'
+    - cron: '0 16 * * *'
+    - cron: '30 20 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  test:
+  jewishstatus:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
-      - name: Download repository
-        uses: actions/checkout@v6
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.11'
 
-      - name: Install dependencies
+      - name: Install Python packages
         run: |
           pip install requests playwright
-          playwright install chromium
+          python -m playwright install chromium --with-deps
 
-      - name: Run jewishstatus.py
+      - name: Run JewishStatus Uploader
         env:
-          PYTHONUNBUFFERED: "1"
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          TO_EMAIL: ${{ secrets.TO_EMAIL }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-        run: python3 jewishstatus.py
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: |
+          python jewishstatus.py
 
-      - name: Upload downloaded files
-        uses: actions/upload-artifact@v7
-        with:
-          name: jewishstatus-downloads
-          path: downloads/
-          if-no-files-found: ignore
-
-      - name: Save history
+      - name: Save history back
         run: |
           git config user.name "github-actions"
-          git config user.email "actions@github.com"
+          git config user.email "github-actions@github.com"
           git pull --rebase || true
           git add jewishstatus_history.txt || true
-          if ! git diff --cached --quiet; then
-            git commit -m "Update JewishStatus history"
-            git push
-          else
-            echo "No changes"
-          fi
+          git commit -m "עדכון היסטוריית סטטוסים" || echo "אין מה לשמור"
+          git push || echo "לא הצליח לדחוף - לא נורא"
