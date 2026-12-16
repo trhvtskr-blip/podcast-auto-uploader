@@ -80,6 +80,9 @@ def guess_extension(url: str, content_type: str) -> str:
         return ".webp"
     if "image/gif" in ct:
         return ".gif"
+    # לכתובות R2 בלי סיומת כמו /thumbs/xxx/4 - זה תמיד תמונה
+    if "/status-media/" in url.lower():
+        return ".jpg"
     return ""
 
 def get_access_token():
@@ -149,7 +152,7 @@ def discover_targets(page):
                 if pid in seen:
                     continue
                 seen.add(pid)
-                targets.append((f"post_{len(targets)+1}_{pid[:8]}", f"{creator_url}?post={pid}"))
+                targets.append((f"post_{len(targets)+1}_{pid[:8]}", f"{creator_url}?post={pid}", pid))
                 if len(targets) >= LATEST_COUNT:
                     break
             log(f"נמצאו {len(targets)} סטטוסים בדף")
@@ -159,76 +162,76 @@ def discover_targets(page):
             log(f"שגיאה בסריקת {creator_url}: {e}")
     return targets[:LATEST_COUNT]
 
-def collect_all_media_once(page):
-    # אוסף פעם אחת את כל המדיה מהפרופיל - לא פעם לכל סטטוס
-    log("אוסף את כל המדיה מהפרופיל פעם אחת...")
-    media_urls = []
+def collect_media_for_post(page, post_id: str, post_url: str):
+    # פותח רק את הפוסט הזה, ולוקח רק מדיה שמכילה את המספר שלו
+    media = []
     seen = set()
     def on_response(response):
         try:
             u = response.url
+            if post_id not in u:
+                return
             ct = response.headers.get("content-type", "").lower()
             low = u.lower()
-            if ("video/" in ct or "image/" in ct or any(ext in low for ext in (".mp4", ".webm", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif")) or "/storage/v1/object/" in low):
+            if ("video/" in ct or "image/" in ct or "/status-media/" in low):
                 if u not in seen and not is_junk_image(u) and "blob:" not in u and "data:" not in u:
                     seen.add(u)
-                    media_urls.append(u)
+                    media.append(u)
         except:
             pass
     page.on("response", on_response)
     try:
-        page.goto(CREATOR_URLS[0], wait_until="domcontentloaded", timeout=25000)
+        page.goto(post_url, wait_until="domcontentloaded", timeout=25000)
         page.wait_for_timeout(4000)
-        for _ in range(8):
-            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            page.wait_for_timeout(1200)
-        # גם מה-DOM עצמו
+        # גם מה-DOM - רק מה שמכיל את המספר של הפוסט הזה
         dom_media = page.eval_on_selector_all("video, video source, img", """els => els.map(e => { if (e.tagName === 'IMG') return e.currentSrc || e.src || e.getAttribute('data-src') || ''; return e.currentSrc || e.src || ''; }).filter(Boolean)""")
         for u in dom_media:
-            if u.startswith("http") and u not in seen and not is_junk_image(u):
+            if post_id in u and u.startswith("http") and u not in seen and not is_junk_image(u):
                 seen.add(u)
-                media_urls.append(u)
+                media.append(u)
     finally:
         page.remove_listener("response", on_response)
-    log(f"נמצאו סה״כ {len(media_urls)} כתובות מדיה ייחודיות בפרופיל")
-    for u in media_urls:
-        log(f"מדיה: {u[:110]}")
-    return media_urls
+    return media
 
-def download_with_browser(page, url: str, prefix: str, seq: int):
-    # תיקון חשוב: מוריד דרך הדפדפן עצמו עם העוגיות, לא דרך requests לבד
-    try:
-        if ".m3u8" in url.lower():
-            log(f"דילוג m3u8: {url[:80]}")
-            return None
-        resp = page.request.get(url, timeout=60000)
-        status = resp.status
-        if status != 200:
-            log(f"דילוג HTTP {status}: {url[:100]}")
-            return None
-        ct = resp.headers.get("content-type", "").lower()
-        if "mpegurl" in ct or "x-mpegurl" in ct or "text/html" in ct:
-            log(f"דילוג content-type {ct}: {url[:100]}")
-            return None
-        ext = guess_extension(url, ct)
-        if not ext:
-            log(f"דילוג - לא זיהיתי סיומת, content-type={ct}: {url[:100]}")
-            return None
-        body = resp.body()
-        total = len(body)
-        log(f"הורד {total} בייט, סוג {ct}, סיומת {ext}: {url[:80]}")
-        if total == 0:
-            return None
-        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") and total < 5120:
-            log(f"דילוג - תמונה קטנה מדי {total} בייט, כנראה אייקון")
-            return None
-        out_path = OUTPUT_DIR / f"{prefix}_{seq}{ext}"
-        out_path.write_bytes(body)
-        log(f"נשמר: {out_path.name} ({round(total/1024/1024,2)} MB)")
-        return out_path
-    except Exception as e:
-        log(f"שגיאה בהורדת {url[:100]}: {e}")
-        return None
+def download_one(page, url: str, prefix: str, seq: int):
+    # מנסה קודם קובץ מלא בלי thumbs, אחר כך את הממוזער
+    candidates = []
+    if "/thumbs/" in url:
+        full_url = url.replace("/thumbs/", "/")
+        candidates.append(full_url)
+        candidates.append(url)
+    else:
+        candidates.append(url)
+    for try_url in candidates:
+        try:
+            if ".m3u8" in try_url.lower():
+                continue
+            resp = page.request.get(try_url, timeout=60000)
+            if resp.status != 200:
+                log(f"ניסיון נכשל HTTP {resp.status}: {try_url[:110]}")
+                continue
+            ct = resp.headers.get("content-type", "").lower()
+            if "mpegurl" in ct or "x-mpegurl" in ct or "text/html" in ct:
+                log(f"דילוג content-type {ct}: {try_url[:100]}")
+                continue
+            body = resp.body()
+            total = len(body)
+            if total < 200:
+                log(f"דילוג - קובץ ריק {total} בייט: {try_url[:100]}")
+                continue
+            ext = guess_extension(try_url, ct)
+            if not ext:
+                log(f"דילוג - לא זיהיתי סיומת, content-type={ct}: {try_url[:100]}")
+                continue
+            out_path = OUTPUT_DIR / f"{prefix}_{seq}{ext}"
+            out_path.write_bytes(body)
+            kind = "מלא" if "/thumbs/" not in try_url else "ממוזער"
+            log(f"נשמר ({kind}): {out_path.name} ({total} בייט, {ct}) - מ-{try_url[:80]}")
+            return out_path
+        except Exception as e:
+            log(f"שגיאה בהורדת {try_url[:100]}: {e}")
+            continue
+    return None
 
 def build_html_feed(cards: list[dict]):
     max_embed_bytes = MAX_EMBED_MB * 1024 * 1024
@@ -275,41 +278,52 @@ def main() -> None:
         log(f"נמצאו {len(all_targets)} סטטוסים אחרונים באתר")
         targets = []
         skipped = 0
-        for label, url in all_targets:
-            pid = extract_post_id(url)
-            if pid and pid in history:
+        for label, url, pid in all_targets:
+            if pid in history:
                 skipped += 1
                 continue
-            targets.append((label, url))
+            targets.append((label, url, pid))
         log(f"מדלג על {skipped} ישנים, נשארו {len(targets)} חדשים להורדה")
         if not targets:
             log("אין סטטוסים חדשים")
             browser.close()
             return
-        # אוסף ומוריד פעם אחת מהפרופיל - לא לכל סטטוס בנפרד
-        media_urls = collect_all_media_once(page)
-        downloaded = []
-        for idx, u in enumerate(media_urls, start=1):
-            saved = download_with_browser(page, u, "status", idx)
-            if saved:
-                downloaded.append(saved)
-        browser.close()
-        if not downloaded:
-            log("לא נשמרו קובצי מדיה חדשים - תראה בלוג למעלה למה כל כתובת דולגה")
-            return
-        # כל קובץ שהורד הוא כרטיס אחד
         cards_data = []
-        for i, fp in enumerate(downloaded, start=1):
-            cards_data.append({"num": i, "label": fp.stem, "files": [fp]})
+        downloaded_total = 0
+        seq = 0
+        seen_global = set()
+        for idx, (label, post_url, pid) in enumerate(targets, start=1):
+            log(f"\n--- בודק {idx}. {label} - {pid} ---")
+            media_urls = collect_media_for_post(page, pid, post_url)
+            log(f"נמצאו {len(media_urls)} כתובות מדיה לפוסט הזה")
+            for u in media_urls:
+                log(f"מדיה: {u[:120]}")
+            item_files = []
+            for u in media_urls:
+                if u in seen_global:
+                    continue
+                seen_global.add(u)
+                seq += 1
+                saved = download_one(page, u, label, seq)
+                if saved:
+                    item_files.append(saved)
+                    downloaded_total += 1
+            if item_files:
+                cards_data.append({"num": idx, "label": label, "files": item_files})
+            else:
+                log(f"לא נמצאה מדיה לפוסט {label}")
+        browser.close()
+        if downloaded_total == 0:
+            log("לא נשמרו קובצי מדיה חדשים")
+            return
         html_path, large_files = build_html_feed(cards_data)
         token = get_access_token()
         folder_id = get_daily_subfolder(token, "סטטוסים")
         upload_to_drive(html_path, token, folder_id)
         for fp in large_files:
             upload_to_drive(fp, token, folder_id)
-        new_ids = [extract_post_id(u) for _, u in targets]
-        save_history([x for x in new_ids if x])
-        log(f"סיום: {len(downloaded)} קבצים הועלו")
+        save_history([pid for _, _, pid in targets])
+        log(f"סיום: {downloaded_total} קבצים הועלו")
 
 if __name__ == "__main__":
     main()
