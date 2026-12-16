@@ -1,0 +1,65 @@
+name: Radio Galei Israel - Drive
+
+on:
+  schedule:
+    # שרון גל - מתחיל 05:30 ישראל = 03:30 UTC, עם באפר של 2.5 שעות לפני 08:00
+    - cron: '30 3 * * 0-4'
+    # פתחי וזמרי - מתחיל 07:30 ישראל = 05:30 UTC, עם באפר של 2.5 שעות לפני 10:00
+    - cron: '30 5 * * 0-4'
+  workflow_dispatch:
+    inputs:
+      program:
+        description: 'איזו תוכנית להקליט - לבדיקה בלבד'
+        required: false
+        default: 'sharon_gal'
+        type: choice
+        options:
+          - sharon_gal
+          - patehi_zamri
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python packages
+        run: |
+          pip install requests
+
+      - name: Decide which program
+        id: decide
+        run: |
+          # אם הפעלת ידנית - לוקח את מה שבחרת
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "PROGRAM=${{ github.event.inputs.program }}" >> $GITHUB_ENV
+          # אם זה ההרצה של 03:30 UTC - זה שרון גל
+          elif [ "${{ github.event.schedule }}" = "30 3 * * 0-4" ]; then
+            echo "PROGRAM=sharon_gal" >> $GITHUB_ENV
+          # אם זה ההרצה של 05:30 UTC - זה פתחי וזמרי
+          else
+            echo "PROGRAM=patehi_zamri" >> $GITHUB_ENV
+          fi
+          echo "בחרתי תוכנית: $PROGRAM"
+
+      - name: Record and Upload to Drive
+        env:
+          PROGRAM: ${{ env.PROGRAM }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: |
+          python radio_drive.py
