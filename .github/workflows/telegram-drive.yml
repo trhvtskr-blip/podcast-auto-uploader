@@ -2,15 +2,14 @@ name: Telegram - Drive
 
 on:
   schedule:
-    # 08:00 ישראל = 06:00 UTC
     - cron: '0 6 * * *'
-    # 13:00 ישראל = 11:00 UTC
     - cron: '0 11 * * *'
-    # 18:00 ישראל = 16:00 UTC
     - cron: '0 16 * * *'
-    # 22:30 ישראל = 20:30 UTC
     - cron: '30 20 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   telegram:
@@ -38,10 +37,11 @@ jobs:
         run: |
           python telegram_drive.py
 
-      - name: Save history back to 【entity-GitHub¦canonical_name=GitHub】
+      - name: Save history back to GitHub
         run: |
-          git config user.name "【entity-github¦canonical_name=GitHub】-actions"
-          git config user.email "【entity-github¦canonical_name=GitHub】-actions@【entity-github¦canonical_name=GitHub】.com"
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git pull --rebase || true
           git add telegram_history.txt telegram_last_run.txt || true
           git commit -m "עדכון היסטוריית טלגרם" || echo "אין מה לשמור"
           git push || echo "לא הצליח לדחוף - לא נורא"
