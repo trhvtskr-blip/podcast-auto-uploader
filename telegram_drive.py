@@ -1,13 +1,12 @@
-import asyncio
 import base64
 import html
 import os
+import re
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 import requests
-from telethon import TelegramClient
-from telethon.sessions import StringSession
+from bs4 import BeautifulSoup
 
 # ===== הערוצים שלך - כבר מודבק, לא לגעת =====
 CHANNELS = [
@@ -26,6 +25,10 @@ HISTORY_FILE = Path("telegram_history.txt")
 OUTPUT_DIR = Path("embedded")
 OUTPUT_DIR.mkdir(exist_ok=True)
 
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+}
+
 def log(msg):
     print(msg, flush=True)
 
@@ -40,7 +43,7 @@ def save_history(new_ids):
     old = load_history()
     all_ids = old | set(new_ids)
     HISTORY_FILE.write_text("\n".join(sorted(all_ids)) + "\n", encoding="utf-8")
-    log(f"היסטוריה נשמרה: {len(new_ids)} חדשים, סה״כ {len(all_ids)}")
+    log(f"ההיסטוריה נשמרה - לא ירד שוב גם אם תמחק בדרייב")
 
 def get_access_token():
     r = requests.post("https://oauth2.googleapis.com/token", data={
@@ -80,19 +83,18 @@ def get_daily_subfolder(token, sub_name):
         log(f"נוצרה תת-תיקייה: {sub_name}")
     return sub_id
 
-def upload_to_drive(file_path: Path, token: str):
+def upload_to_drive(file_path: Path, token: str, folder_id: str):
     import json
-    folder_id = get_daily_subfolder(token, "טלגרם")
     metadata = {"name": file_path.name, "parents": [folder_id]}
     files = {
         "metadata": ("metadata", json.dumps(metadata), "application/json"),
-        "file": (file_path.name, open(file_path, "rb"), "application/zip"),
+        "file": (file_path.name, open(file_path, "rb"), "application/octet-stream"),
     }
     headers = {"Authorization": f"Bearer {token}"}
     r = requests.post("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
-        headers=headers, files=files, timeout=300)
+        headers=headers, files=files, timeout=600)
     r.raise_for_status()
-    log(f"עלה לדרייב: {file_path.name} לתוך תיקיית היום / טלגרם")
+    log(f"הועלה לדרייב: {file_path.name}")
 
 def build_html(cards, part_num, total_parts, channel_name):
     cards_html = "".join(cards)
@@ -119,105 +121,159 @@ body {{ margin:0; padding:0; background:#a8d5a2; font-family:-apple-system,Blink
 .media-box {{ margin:0; background:#000; }}
 .media-box img, .media-box video {{ display:block; width:100%; max-height:70vh; object-fit:contain; }}
 .text {{ white-space:pre-wrap; font-size:15px; line-height:1.5; color:#111; margin:8px 0 6px; }}
-.reactions {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }}
-.react {{ background:#e8f1ff; border-radius:999px; padding:3px 10px; font-size:13px; display:flex; gap:4px; align-items:center; }}
 .meta {{ display:flex; gap:6px; align-items:center; font-size:12px; color:#888; margin-top:6px; }}
 </style></head>
 <body><div class="bg"><div class="topbar"><div class="back">←</div><div class="avatar">{html.escape(channel_name[:1])}</div><div class="t"><div class="name">{html.escape(channel_name)} ✓</div><div class="subs">ערוץ טלגרם</div></div><div class="dots">⋮</div></div><div class="wrap"><div style="text-align:center; font-weight:700; color:#2e5d2e;">טלגרם - חלק {part_num} מתוך {total_parts}</div>{cards_html}</div></div></body></html>
 """
 
-async def main():
+def download_bytes(url):
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=60)
+        if r.status_code == 200 and len(r.content) > 1000:
+            return r.content
+    except Exception as e:
+        log(f"שגיאה בהורדה {url[:60]}: {e}")
+    return None
+
+def main():
     history = load_history()
-    api_id = int(os.getenv("TELEGRAM_API_ID", "0"))
-    api_hash = os.getenv("TELEGRAM_API_HASH", "")
-    session_str = os.getenv("TELEGRAM_SESSION_STRING", "")
-    client = TelegramClient(StringSession(session_str), api_id, api_hash)
-    await client.start()
     all_cards = []
     new_ids = []
+    total_photos = 0
+    total_videos = 0
+    total_bytes = 0
     current_date = ""
+
     for ch in CHANNELS:
         username = ch["username"]
         display_name = ch["name"]
-        log(f"\nבודק ערוץ: {display_name}")
+        log(f"\n--- בודק ערוץ: {display_name} (https://t.me/s/{username}) ---")
         try:
-            async for msg in client.iter_messages(username, limit=30):
-                msg_key = f"{username}:{msg.id}"
+            r = requests.get(f"https://t.me/s/{username}", headers=HEADERS, timeout=30)
+            soup = BeautifulSoup(r.text, "html.parser")
+            messages = soup.find_all("div", class_="tgme_widget_message")
+            # לוקח רק את האחרונות - כמו שהיה בבוקר
+            new_for_channel = 0
+            for msg_div in reversed(messages):
+                # מזהה הודעה
+                post_link = msg_div.find("a", class_="tgme_widget_message_date")
+                post_id = ""
+                if post_link and post_link.get("href"):
+                    # https://t.me/username/12345
+                    parts = post_link["href"].strip("/").split("/")
+                    if parts:
+                        post_id = parts[-1]
+                if not post_id:
+                    continue
+                msg_key = f"{username}:{post_id}"
                 if msg_key in history:
                     continue
-                text = msg.text or ""
+
+                # טקסט
+                text_div = msg_div.find("div", class_="tgme_widget_message_text")
+                text = text_div.get_text("\n", strip=False) if text_div else ""
                 text_html = f'<div class="text">{html.escape(text)}</div>' if text.strip() else ""
+
+                # תמונה
                 media_html = ""
-                try:
-                    if msg.photo:
-                        data = await client.download_media(msg, file=bytes)
+                photo_wrap = msg_div.find("a", class_="tgme_widget_message_photo_wrap")
+                if photo_wrap and photo_wrap.get("style"):
+                    m = re.search(r"url\('([^']+)'\)", photo_wrap["style"])
+                    if m:
+                        img_url = m.group(1)
+                        data = download_bytes(img_url)
                         if data:
                             b64 = base64.b64encode(data).decode("ascii")
                             media_html = f'<div class="media-box"><img src="data:image/jpeg;base64,{b64}" /></div>'
-                    elif msg.video or (msg.document and msg.document.mime_type and msg.document.mime_type.startswith("video")):
-                        data = await client.download_media(msg, file=bytes)
+                            total_photos += 1
+                            total_bytes += len(data)
+                            log(f"תמונה ירדה: {username}_{post_id}.jpg")
+
+                # וידאו
+                if not media_html:
+                    video_tag = msg_div.find("video")
+                    if video_tag and video_tag.get("src"):
+                        vid_url = video_tag["src"]
+                        data = download_bytes(vid_url)
                         if data:
-                            mime = "video/mp4"
-                            if msg.document and msg.document.mime_type:
-                                mime = msg.document.mime_type
                             b64 = base64.b64encode(data).decode("ascii")
-                            media_html = f'<div class="media-box"><video controls playsinline preload="metadata" src="data:{mime};base64,{b64}"></video></div>'
-                    elif msg.document and msg.document.mime_type and msg.document.mime_type.startswith("image"):
-                        data = await client.download_media(msg, file=bytes)
-                        if data:
-                            b64 = base64.b64encode(data).decode("ascii")
-                            media_html = f'<div class="media-box"><img src="data:{msg.document.mime_type};base64,{b64}" /></div>'
-                except Exception as e:
-                    log(f"שגיאה בהורדת מדיה: {e}")
+                            media_html = f'<div class="media-box"><video controls playsinline preload="metadata" src="data:video/mp4;base64,{b64}"></video></div>'
+                            total_videos += 1
+                            total_bytes += len(data)
+                            log(f"סרטון ירד: {username}_{post_id}.mp4 ({len(data)/1024/1024:.1f} MB)")
+
                 if not text_html and not media_html:
                     continue
-                date_str = msg.date.strftime("%d %B %Y") if msg.date else ""
-                time_str = msg.date.strftime("%H:%M") if msg.date else ""
-                if date_str != current_date:
+
+                # תאריך / שעה
+                date_str = ""
+                time_str = ""
+                if post_link and post_link.find("time"):
+                    dt = post_link.find("time").get("datetime", "")
+                    try:
+                        # 2026-12-16T08:32:00+00:00
+                        dt_obj = datetime.fromisoformat(dt.replace("Z", "+00:00")) + timedelta(hours=2)
+                        date_str = dt_obj.strftime("%d %B %Y")
+                        time_str = dt_obj.strftime("%H:%M")
+                    except:
+                        pass
+
+                if date_str and date_str != current_date:
                     current_date = date_str
                     all_cards.append(f'<div class="date-pill">{date_str}</div>')
-                views = getattr(msg, "views", 0) or 0
-                views_html = f"👁️ {views/1000:.1f}K" if views >= 1000 else f"👁️ {views}"
-                reactions_html = ""
-                try:
-                    if msg.reactions and msg.reactions.results:
-                        pills = []
-                        for r in msg.reactions.results:
-                            emo = getattr(r.reaction, "emoticon", "👍") if hasattr(r, "reaction") else "👍"
-                            pills.append(f'<span class="react">{emo} {r.count}</span>')
-                        reactions_html = f'<div class="reactions">{"".join(pills)}</div>'
-                except:
-                    pass
-                card = f"""<div class="bubble">{media_html}<div class="bubble-inner"><div class="channel-name">{html.escape(display_name)}</div>{text_html}{reactions_html}<div class="meta"><span>{views_html}</span><span>{time_str}</span></div></div></div>"""
+
+                card = f"""<div class="bubble">{media_html}<div class="bubble-inner"><div class="channel-name">{html.escape(display_name)}</div>{text_html}<div class="meta"><span>{time_str}</span></div></div></div>"""
                 all_cards.append(card)
                 new_ids.append(msg_key)
+                new_for_channel += 1
+                if new_for_channel >= 15:
+                    break
+
+            log(f"נמצאו {new_for_channel} הודעות חדשות ל-{display_name}")
+
         except Exception as e:
             log(f"שגיאה בערוץ {display_name}: {e}")
-    await client.disconnect()
+
     if not all_cards:
         log("אין הודעות חדשות")
         return
+
+    log(f"סה״כ הורדו {total_photos} תמונות ו-{total_videos} סרטונים ({total_bytes/1024/1024:.1f} MB)")
+
+    # חלוקה ל-2 חלקים - כמו שהיה
     mid = (len(all_cards) + 1) // 2
     groups = [all_cards[:mid], all_cards[mid:]]
     if len(groups[1]) == 0:
         groups = [groups[0]]
+
     html_files = []
     first_channel = CHANNELS[0]["name"] if CHANNELS else "טלגרם"
+    now = datetime.now() + timedelta(hours=2)
+    date_str_file = now.strftime("%Y-%m-%d_%H-%M")
+
     for idx, group in enumerate(groups, start=1):
         html_text = build_html(group, idx, len(groups), first_channel)
         out = OUTPUT_DIR / f"טלגרם_חלק_{idx}.html"
         out.write_text(html_text, encoding="utf-8")
         html_files.append(out)
-    now = datetime.now() + timedelta(hours=2)
-    zip_name = f"טלגרם_מוטמע_{now.strftime('%d-%m-%Y_%H-%M')}.zip"
+
+    zip_name = f"telegram_news_{date_str_file}.zip"
     zip_path = Path(zip_name)
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         for f in html_files:
             z.write(f, f.name)
+
+    # העלאה - לתוך תיקיית היום / טלגרם
     token = get_access_token()
-    upload_to_drive(zip_path, token)
+    folder_id = get_daily_subfolder(token, "טלגרם")
+    # מעלה את הזיפ המוטמע
+    upload_to_drive(zip_path, token, folder_id)
+    # מעלה גם את ה-HTML עצמו כדי שתוכל לפתוח ישר בדרייב
+    for f in html_files:
+        upload_to_drive(f, token, folder_id)
+
     save_history(new_ids)
-    log("סיום")
+    log(f"סיום: {len(new_ids)} הודעות הועלו לתיקיית היום / טלגרם")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
