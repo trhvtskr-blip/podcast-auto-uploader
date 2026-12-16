@@ -131,8 +131,4 @@ rss:Al_HaMashmaut:Buzzsprout-20265323
 rss:Al_HaMashmaut:Buzzsprout-20220231
 rss:Nadav_Perry:2fcc82bc-6346-4735-bff6-1af6c4544a74
 rss:Gadi_Taub:98535511-31ea-4fa3-8fb4-00d2b49bff8b
-rss:HaKarnaf:c6d27b58-f734-11f1-b841-d3895c0dbaae
-rss:HaKoteret:8e4951b5-cfa2-40c1-a744-b51f00df71bd
-rss:HaKoteret:aa8efaa8-b2d2-4551-b1d1-b51e0118df45
-rss:Al_HaMashmaut:Buzzsprout-20113845
-rss:Ori_Melamed:bfdab6a6-aad7-4f68-aab8-2ecfeca49d2a
+
