@@ -3,15 +3,10 @@ import html
 import os
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import unquote, urlparse
 import requests
 from playwright.sync_api import sync_playwright
 
-# ==========================================
-# הגדרות
-# ==========================================
-
-# קודם מנסה את כתובת הפרופיל הנכונה, אחר כך את הישנה
 CREATOR_URLS = [
     "https://jewishstatus.com/profile/הסטטוס-של-וועלווא",
     "https://jewishstatus.com/c/הסטטוס-של-וועלווא",
@@ -25,10 +20,7 @@ OUTPUT_DIR.mkdir(exist_ok=True)
 HTML_FILE = OUTPUT_DIR / "latest_statuses.html"
 HISTORY_FILE = Path("jewishstatus_history.txt")
 
-USER_AGENT = (
-    "Mozilla/5.0 (Linux; Android 13) "
-    "AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
-)
+USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
 
 MIME_BY_EXT = {
     ".mp4": ("video", "mp4"),
@@ -40,16 +32,10 @@ MIME_BY_EXT = {
     ".png": ("image", "png"),
     ".webp": ("image", "webp"),
     ".gif": ("image", "gif"),
-    ".html": ("text", "html"),
 }
 
 def log(msg: str) -> None:
     print(msg, flush=True)
-
-def title(text: str) -> None:
-    log("\n" + "=" * 65)
-    log(text)
-    log("=" * 65)
 
 def load_history() -> set[str]:
     if not HISTORY_FILE.exists():
@@ -65,24 +51,14 @@ def save_history(new_ids: list[str]) -> None:
     log(f"היסטוריה נשמרה: {len(new_ids)} חדשים, סה״כ {len(all_ids)}")
 
 def extract_post_id(url: str) -> str:
-    qs = parse_qs(urlparse(url).query)
-    raw = qs.get("post", [""])[0]
-    if raw:
-        return raw.strip()
-    # גם צורה של /post/UUID
     m = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", url, re.I)
     if m:
         return m.group(0)
     return unquote(url).strip()
 
-def extract_label(url: str, fallback: str) -> str:
-    pid = extract_post_id(url)
-    clean = re.sub(r"[^a-zA-Z0-9_-]", "", pid)
-    return clean[:8] if clean else fallback
-
 def is_junk_image(url: str) -> bool:
     lower = url.lower()
-    return any(bad in lower for bad in ("/avatars/", "avatar", "logo", "favicon", "icon", "sprite", "contentsquare"))
+    return any(bad in lower for bad in ("/avatars/", "avatar", "logo", "favicon", "icon", "sprite", "contentsquare", "placeholder"))
 
 def guess_extension(url: str, content_type: str) -> str:
     path = urlparse(url.split("?")[0]).path.lower()
@@ -106,43 +82,6 @@ def guess_extension(url: str, content_type: str) -> str:
         return ".gif"
     return ""
 
-def download_media_file(url: str, prefix: str, seq: int) -> Path | None:
-    clean_url = url.split("?")[0]
-    if ".m3u8" in urlparse(clean_url).path.lower():
-        return None
-    try:
-        resp = requests.get(url, headers={"Referer": "https://jewishstatus.com/", "User-Agent": USER_AGENT}, stream=True, timeout=30)
-        if resp.status_code != 200:
-            log(f"דילוג (HTTP {resp.status_code}): {clean_url[:100]}")
-            return None
-        ct = resp.headers.get("Content-Type", "").lower()
-        if "mpegurl" in ct or "x-mpegurl" in ct:
-            return None
-        ext = guess_extension(url, ct)
-        if not ext:
-            return None
-        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") and is_junk_image(clean_url):
-            return None
-        out_path = OUTPUT_DIR / f"{prefix}_{seq}{ext}"
-        total = 0
-        with open(out_path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=1024 * 256):
-                if chunk:
-                    f.write(chunk)
-                    total += len(chunk)
-        if total == 0:
-            out_path.unlink(missing_ok=True)
-            return None
-        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") and total < 5120:
-            out_path.unlink(missing_ok=True)
-            return None
-        log(f"נשמר: {out_path.name} ({round(total / 1024 / 1024, 2)} MB)")
-        return out_path
-    except Exception as e:
-        log(f"שגיאה בהורדת {clean_url[:100]}: {e}")
-        return None
-
-# ===== דרייב - כמו טלגרם =====
 def get_access_token():
     r = requests.post("https://oauth2.googleapis.com/token", data={
         "client_id": os.getenv("GOOGLE_OAUTH_CLIENT_ID"),
@@ -188,91 +127,116 @@ def upload_to_drive(file_path: Path, token: str, folder_id: str):
     r.raise_for_status()
     log(f"הועלה לדרייב: {file_path.name}")
 
-def discover_targets(page) -> list[tuple[str, str]]:
-    # תיקון: קורא את כל ה-UUID מהדף עצמו, לא רק מהקישורים הראשונים
-    targets: list[tuple[str, str]] = []
-    seen: set[str] = set()
+def discover_targets(page):
+    targets = []
+    seen = set()
     uuid_re = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-
     for creator_url in CREATOR_URLS:
         log(f"סורק דף יוצר: {creator_url}")
         try:
             page.goto(creator_url, wait_until="domcontentloaded", timeout=25000)
             page.wait_for_timeout(4000)
-            # גולל 10 פעמים - זה מה שמביא את האחרונים, לא 3
             for i in range(10):
                 page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
                 page.wait_for_timeout(1500)
-                # אם כבר יש מספיק, אפשר לעצור מוקדם
                 if i > 4:
                     html_now = page.content()
-                    found_now = len(set(uuid_re.findall(html_now)))
-                    if found_now >= LATEST_COUNT + 5:
+                    if len(set(uuid_re.findall(html_now))) >= LATEST_COUNT + 5:
                         break
             content = page.content()
-            # 1. כל ה-UUID שמופיעים בדף - הסדר בדף הוא מהחדש לישן
             for m in uuid_re.finditer(content):
                 pid = m.group(0)
                 if pid in seen:
                     continue
                 seen.add(pid)
-                # בונה קישור מלא לסטטוס
-                full_url = f"{creator_url}?post={pid}"
-                label = pid[:8]
-                targets.append((f"post_{len(targets)+1}_{label}", full_url))
+                targets.append((f"post_{len(targets)+1}_{pid[:8]}", f"{creator_url}?post={pid}"))
                 if len(targets) >= LATEST_COUNT:
                     break
-            # 2. גם קישורים עם post= ליתר ביטחון
-            if len(targets) < 5:
-                hrefs = page.eval_on_selector_all("a[href]", "els => els.map(e => e.href).filter(Boolean)")
-                for h in hrefs:
-                    decoded = unquote(h)
-                    if "post=" in decoded and "jewishstatus.com" in decoded:
-                        pid = extract_post_id(decoded)
-                        if pid and pid not in seen:
-                            seen.add(pid)
-                            targets.append((f"post_{len(targets)+1}_{pid[:8]}", decoded))
-                            if len(targets) >= LATEST_COUNT:
-                                break
-            log(f"נמצאו {len(targets)} סטטוסים בדף {creator_url}")
+            log(f"נמצאו {len(targets)} סטטוסים בדף")
             if len(targets) >= 3:
                 break
         except Exception as e:
             log(f"שגיאה בסריקת {creator_url}: {e}")
-
     return targets[:LATEST_COUNT]
 
-def collect_media_from_page(page, name: str, url: str) -> list[str]:
-    log(f"\n--- בודק {name} ---")
-    media_urls: list[str] = []
+def collect_all_media_once(page):
+    # אוסף פעם אחת את כל המדיה מהפרופיל - לא פעם לכל סטטוס
+    log("אוסף את כל המדיה מהפרופיל פעם אחת...")
+    media_urls = []
+    seen = set()
     def on_response(response):
-        u = response.url
-        ct = response.headers.get("content-type", "").lower()
-        low = u.lower()
-        if ("video/" in ct or "image/" in ct or any(ext in low for ext in (".mp4", ".webm", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif")) or "/storage/v1/object/" in low):
-            if u not in media_urls:
-                media_urls.append(u)
+        try:
+            u = response.url
+            ct = response.headers.get("content-type", "").lower()
+            low = u.lower()
+            if ("video/" in ct or "image/" in ct or any(ext in low for ext in (".mp4", ".webm", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif")) or "/storage/v1/object/" in low):
+                if u not in seen and not is_junk_image(u) and "blob:" not in u and "data:" not in u:
+                    seen.add(u)
+                    media_urls.append(u)
+        except:
+            pass
     page.on("response", on_response)
     try:
-        page.goto(url, wait_until="domcontentloaded", timeout=25000)
+        page.goto(CREATOR_URLS[0], wait_until="domcontentloaded", timeout=25000)
         page.wait_for_timeout(4000)
+        for _ in range(8):
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            page.wait_for_timeout(1200)
+        # גם מה-DOM עצמו
         dom_media = page.eval_on_selector_all("video, video source, img", """els => els.map(e => { if (e.tagName === 'IMG') return e.currentSrc || e.src || e.getAttribute('data-src') || ''; return e.currentSrc || e.src || ''; }).filter(Boolean)""")
         for u in dom_media:
-            if u.startswith("http") and u not in media_urls:
+            if u.startswith("http") and u not in seen and not is_junk_image(u):
+                seen.add(u)
                 media_urls.append(u)
     finally:
         page.remove_listener("response", on_response)
-    log(f"נמצאו {len(media_urls)} כתובות מדיה.")
+    log(f"נמצאו סה״כ {len(media_urls)} כתובות מדיה ייחודיות בפרופיל")
+    for u in media_urls:
+        log(f"מדיה: {u[:110]}")
     return media_urls
 
-def build_html_feed(cards: list[dict]) -> tuple[Path, list[Path]]:
+def download_with_browser(page, url: str, prefix: str, seq: int):
+    # תיקון חשוב: מוריד דרך הדפדפן עצמו עם העוגיות, לא דרך requests לבד
+    try:
+        if ".m3u8" in url.lower():
+            log(f"דילוג m3u8: {url[:80]}")
+            return None
+        resp = page.request.get(url, timeout=60000)
+        status = resp.status
+        if status != 200:
+            log(f"דילוג HTTP {status}: {url[:100]}")
+            return None
+        ct = resp.headers.get("content-type", "").lower()
+        if "mpegurl" in ct or "x-mpegurl" in ct or "text/html" in ct:
+            log(f"דילוג content-type {ct}: {url[:100]}")
+            return None
+        ext = guess_extension(url, ct)
+        if not ext:
+            log(f"דילוג - לא זיהיתי סיומת, content-type={ct}: {url[:100]}")
+            return None
+        body = resp.body()
+        total = len(body)
+        log(f"הורד {total} בייט, סוג {ct}, סיומת {ext}: {url[:80]}")
+        if total == 0:
+            return None
+        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") and total < 5120:
+            log(f"דילוג - תמונה קטנה מדי {total} בייט, כנראה אייקון")
+            return None
+        out_path = OUTPUT_DIR / f"{prefix}_{seq}{ext}"
+        out_path.write_bytes(body)
+        log(f"נשמר: {out_path.name} ({round(total/1024/1024,2)} MB)")
+        return out_path
+    except Exception as e:
+        log(f"שגיאה בהורדת {url[:100]}: {e}")
+        return None
+
+def build_html_feed(cards: list[dict]):
     max_embed_bytes = MAX_EMBED_MB * 1024 * 1024
-    external_large_files: list[Path] = []
-    cards_html: list[str] = []
+    cards_html = []
+    large_files = []
     for c in cards:
-        num = c["num"]
         label = html.escape(c["label"])
-        media_blocks: list[str] = []
+        media_blocks = []
         for fp in c.get("files") or []:
             if not fp.exists():
                 continue
@@ -288,36 +252,27 @@ def build_html_feed(cards: list[dict]) -> tuple[Path, list[Path]]:
                 elif maintype == "image":
                     media_blocks.append(f'<div class="media-box"><img src="{data_uri}" alt="{label}" /></div>')
             else:
-                external_large_files.append(fp)
-                mb = round(size / 1024 / 1024, 2)
-                media_blocks.append(f'<div class="media-note">קובץ גדול ({mb} MB): <strong>{html.escape(fp.name)}</strong></div>')
+                large_files.append(fp)
+                media_blocks.append(f'<div class="media-note">קובץ גדול ({round(size/1024/1024,2)} MB): <strong>{html.escape(fp.name)}</strong></div>')
         if not media_blocks:
             continue
-        cards_html.append(f"""<article class="status-card"><div class="status-header"><span class="status-badge">סטטוס #{num}</span><span class="status-label">{label}</span></div>{"".join(media_blocks)}</article>""")
-    page_html = f"""<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>סטטוסים — JewishStatus</title><style>* {{ box-sizing: border-box; }} body {{ margin:0; padding:20px 14px 48px; background:#0f1714; color:#f3f6f4; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }} .feed-wrap {{ max-width:540px; margin:0 auto; display:flex; flex-direction:column; gap:18px; }} .feed-title {{ text-align:center; font-size:1.25rem; font-weight:700; color:#86efac; }} .status-card {{ background:linear-gradient(160deg,#163828 0%,#12261d 100%); border:1px solid rgba(134,239,172,0.22); border-radius:18px; padding:16px; }} .status-header {{ display:flex; gap:8px; margin-bottom:12px; font-size:0.85rem; color:#bbf7d0; }} .status-badge {{ background:#16a34a; color:#fff; font-weight:700; padding:3px 10px; border-radius:999px; }} .status-label {{ opacity:0.85; font-family:monospace; }} .media-box {{ margin-top:10px; border-radius:12px; overflow:hidden; background:#000; }} .media-box img,.media-box video {{ display:block; width:100%; max-height:75vh; object-fit:contain; }} .media-note {{ margin-top:10px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.08); font-size:0.88rem; color:#fde68a; }}</style></head><body><main class="feed-wrap"><div class="feed-title">סטטוסים — JewishStatus</div>{"".join(cards_html)}</main></body></html>"""
+        cards_html.append(f"""<article class="status-card"><div class="status-header"><span class="status-badge">סטטוס #{c["num"]}</span><span class="status-label">{label}</span></div>{"".join(media_blocks)}</article>""")
+    page_html = f"""<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>סטטוסים — JewishStatus</title><style>* {{ box-sizing: border-box; }} body {{ margin:0; padding:20px 14px 48px; background:#0f1714; color:#f3f6f4; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }} .feed-wrap {{ max-width:540px; margin:0 auto; display:flex; flex-direction:column; gap:18px; }} .feed-title {{ text-align:center; font-size:1.25rem; font-weight:700; color:#86efac; }} .status-card {{ background:linear-gradient(160deg,#163828 0%,#12261d 100%); border:1px solid rgba(134,239,172,0.22); border-radius:18px; padding:16px; }} .status-header {{ display:flex; gap:8px; margin-bottom:12px; font-size:0.85rem; color:#bbf7d0; }} .status-badge {{ background:#16a34a; color:#fff; font-weight:700; padding:3px 10px; border-radius:999px; }} .media-box {{ margin-top:10px; border-radius:12px; overflow:hidden; background:#000; }} .media-box img,.media-box video {{ display:block; width:100%; max-height:75vh; object-fit:contain; }} .media-note {{ margin-top:10px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.08); font-size:0.88rem; color:#fde68a; }}</style></head><body><main class="feed-wrap"><div class="feed-title">סטטוסים — JewishStatus</div>{"".join(cards_html)}</main></body></html>"""
     HTML_FILE.write_text(page_html, encoding="utf-8")
-    log(f"נוצר קובץ HTML: {HTML_FILE} ({round(HTML_FILE.stat().st_size / 1024 / 1024, 2)} MB)")
-    return HTML_FILE, external_large_files
+    log(f"נוצר קובץ HTML: {HTML_FILE} ({round(HTML_FILE.stat().st_size/1024/1024,2)} MB)")
+    return HTML_FILE, large_files
 
 def main() -> None:
-    title("הורדת מדיה מ-JewishStatus והטמעה ב-HTML")
+    log("הורדת מדיה מ-JewishStatus והטמעה ב-HTML")
     history = load_history()
     log(f"היסטוריה קיימת: {len(history)} סטטוסים כבר הורדו")
-    cards_data: list[dict] = []
-    downloaded_files: list[Path] = []
-    seen_media_urls: set[str] = set()
-    seq_counter = 0
-    new_post_ids: list[str] = []
     with sync_playwright() as p:
-        log("מפעיל דפדפן Chromium...")
         browser = p.chromium.launch(headless=True, args=["--disable-dev-shm-usage", "--no-sandbox"])
         context = browser.new_context(user_agent=USER_AGENT)
         page = context.new_page()
         page.set_default_timeout(25000)
         all_targets = discover_targets(page)
         log(f"נמצאו {len(all_targets)} סטטוסים אחרונים באתר")
-        for lbl, u in all_targets:
-            log(f"נמצא: {lbl} - {u[:80]}")
         targets = []
         skipped = 0
         for label, url in all_targets:
@@ -328,43 +283,33 @@ def main() -> None:
             targets.append((label, url))
         log(f"מדלג על {skipped} ישנים, נשארו {len(targets)} חדשים להורדה")
         if not targets:
-            log("אין סטטוסים חדשים - לא מוריד ולא שולח כלום")
+            log("אין סטטוסים חדשים")
             browser.close()
             return
-        for idx, (label, target_url) in enumerate(targets, start=1):
-            try:
-                urls = collect_media_from_page(page, f"{idx}. {label}", target_url)
-                item_files: list[Path] = []
-                for u in urls:
-                    if u in seen_media_urls:
-                        continue
-                    seen_media_urls.add(u)
-                    seq_counter += 1
-                    saved = download_media_file(u, f"{label}", seq_counter)
-                    if saved:
-                        item_files.append(saved)
-                        downloaded_files.append(saved)
-                if item_files:
-                    cards_data.append({"num": idx, "label": label, "files": item_files})
-                    pid = extract_post_id(target_url)
-                    if pid:
-                        new_post_ids.append(pid)
-            except Exception as e:
-                log(f"שגיאה ב-{label}: {e}")
+        # אוסף ומוריד פעם אחת מהפרופיל - לא לכל סטטוס בנפרד
+        media_urls = collect_all_media_once(page)
+        downloaded = []
+        for idx, u in enumerate(media_urls, start=1):
+            saved = download_with_browser(page, u, "status", idx)
+            if saved:
+                downloaded.append(saved)
         browser.close()
-    if downloaded_files:
+        if not downloaded:
+            log("לא נשמרו קובצי מדיה חדשים - תראה בלוג למעלה למה כל כתובת דולגה")
+            return
+        # כל קובץ שהורד הוא כרטיס אחד
+        cards_data = []
+        for i, fp in enumerate(downloaded, start=1):
+            cards_data.append({"num": i, "label": fp.stem, "files": [fp]})
         html_path, large_files = build_html_feed(cards_data)
-        # העלאה לדרייב - תיקיית היום / סטטוסים, בלי מייל
         token = get_access_token()
         folder_id = get_daily_subfolder(token, "סטטוסים")
         upload_to_drive(html_path, token, folder_id)
         for fp in large_files:
             upload_to_drive(fp, token, folder_id)
-        save_history(new_post_ids)
-    else:
-        log("\nלא נשמרו קובצי מדיה חדשים.")
-    title("התהליך הסתיים")
-    log(f"סה״כ קבצי מדיה שנשמרו: {len(downloaded_files)}")
+        new_ids = [extract_post_id(u) for _, u in targets]
+        save_history([x for x in new_ids if x])
+        log(f"סיום: {len(downloaded)} קבצים הועלו")
 
 if __name__ == "__main__":
     main()
