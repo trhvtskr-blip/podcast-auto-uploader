@@ -1,0 +1,60 @@
+name: דער ירושלימער - סרטון אחרון לדרייב
+
+# הפעלה ידנית בלבד: לוחצים Run workflow כשעולה סרטון חדש.
+# אין תזמון ואין סריקה קבועה.
+on:
+  workflow_dispatch:
+    inputs:
+      target_mb:
+        description: 'גודל יעד אחרי כיווץ (מגה)'
+        required: true
+        default: '180'
+      episodes:
+        description: 'כמה פרקים אחרונים לבדוק (כבר עלה = מדלג)'
+        required: true
+        default: '2'
+      strip_minutes:
+        description: 'אורך כל רצועה (דקות)'
+        required: true
+        default: '2'
+
+permissions:
+  contents: write
+
+jobs:
+  yiddish24:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ffmpeg and requests
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install requests
+
+      - name: Download latest video, compress, strip, embed, upload
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          TARGET_MB: ${{ inputs.target_mb }}
+          STRIP_MINUTES: ${{ inputs.strip_minutes }}
+          EPISODES: ${{ inputs.episodes }}
+        run: python yiddish24_video.py
+
+      - name: Save history back
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git pull --rebase || true
+          git add yiddish24_history.txt || true
+          git commit -m "עדכון היסטוריית דער ירושלימער" || echo "אין מה לשמור"
+          git push || echo "לא הצליח לדחוף - לא נורא"
