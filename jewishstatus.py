@@ -150,6 +150,16 @@ def discover_targets(page):
     except Exception as e:
         log(f"לא נמצא See all, ממשיך עם הגריד הראשוני: {e}")
 
+    media_responses = []
+
+    def on_response(response):
+        try:
+            if "/status-media/" in response.url and "/thumbs/" not in response.url:
+                media_responses.append(response.url)
+        except Exception:
+            pass
+
+    page.on("response", on_response)
     ordered = []
     seen = set()
 
@@ -174,6 +184,43 @@ def discover_targets(page):
         page.evaluate("window.scrollBy(0, 900)")
         page.wait_for_timeout(400)
         collect_from_dom()
+
+    # אבחון: מה כתוב ב-HTML סביב מזהה המדיה הראשון (מבנה הנתונים המוטמע)
+    html_content = page.content()
+    for _, pid in ordered[:2]:
+        idx = html_content.find(pid)
+        if idx >= 0:
+            ctx = html_content[max(0, idx - 400):idx + 400].replace("\n", " ")
+            log(f"הקשר HTML סביב {pid[:8]}: {ctx}")
+
+    # אבחון: לחיצה על האריח הראשון ומעקב אחרי כתובות מדיה מלאה
+    if ordered:
+        first_pid = ordered[0][1]
+        try:
+            page.evaluate("window.scrollTo(0, 0)")
+            page.wait_for_timeout(1000)
+            clicked = page.evaluate(
+                """pid => {
+                    const img = document.querySelector(`img[src*="${pid}"]`);
+                    if (!img) return false;
+                    const el = img.closest('button, a') || img;
+                    el.click();
+                    return true;
+                }""", first_pid)
+            log(f"לחיצה על אריח ראשון: {clicked}")
+            page.wait_for_timeout(5000)
+            log(f"כתובת הדף אחרי לחיצה: {page.url}")
+            dom_media = page.eval_on_selector_all(
+                "video, video source, img",
+                """els => els.map(e => e.currentSrc || e.src || e.poster || '')
+                    .filter(u => u.includes('/status-media/'))""")
+            for u in dict.fromkeys(dom_media):
+                log(f"מדיה ב-DOM אחרי לחיצה: {u[:180]}")
+        except Exception as e:
+            log(f"אבחון לחיצה נכשל: {e}")
+    page.remove_listener("response", on_response)
+    for u in dict.fromkeys(media_responses):
+        log(f"תגובת מדיה מלאה מהרשת: {u[:180]}")
 
     targets = [
         (f"post_{i+1}_{pid[:8]}", thumb_url, pid)
@@ -223,7 +270,7 @@ def download_one(page, url: str, prefix: str, seq: int):
         stem = full_url.rsplit(".", 1)[0]
         for ext in (".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp"):
             candidates.append(stem + ext)
-        candidates.append(url)
+        # בלי גיבוי ממוזער: ממוזער בלבד אינו הורדה, והסטטוס ינסה שוב
     else:
         candidates.append(url)
     for try_url in candidates:
