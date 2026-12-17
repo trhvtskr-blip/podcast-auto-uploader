@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import zipfile
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, 
       "Accept-Language": "he,en;q=0.8"}
 SESSION = requests.Session()
 SESSION.headers.update(UA)
-TARGET_MB = float(os.getenv("TARGET_MB", "180") or 180)
+TARGET_MB = float(os.getenv("TARGET_MB", "250") or 250)
 STRIP_MINUTES = float(os.getenv("STRIP_MINUTES", "4") or 4)
 EPISODES = max(1, int(float(os.getenv("EPISODES", "2") or 2)))
 WORK = Path("yiddish24_work")
@@ -260,7 +261,7 @@ def compress_and_strip(src: Path, out_dir: Path):
         vf = f"scale=-2:'min({scale_h},ih)'"
         run(["ffmpeg", "-y", "-i", str(src),
              "-vf", vf,
-             "-c:v", "libx264", "-preset", "veryfast",
+             "-c:v", "libx264", "-preset", "medium",
              "-b:v", f"{video_kbps}k", "-maxrate", f"{int(video_kbps*1.3)}k",
              "-bufsize", f"{int(video_kbps*2)}k",
              "-force_key_frames", f"expr:gte(t,n_forced*{strip_sec})",
@@ -316,6 +317,16 @@ a{{color:#8ecbff;font-size:1.3rem}}</style></head><body>
     return ["index.html"] + names
 
 
+
+def zip_html_parts(out_dir: Path, names, zip_name: str) -> Path:
+    """אורז את קבצי ה-HTML לקובץ ZIP אחד להעלאה לדרייב."""
+    zip_path = out_dir / zip_name
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in names:
+            zf.write(out_dir / name, arcname=name)
+    log(f"נארז ZIP: {zip_name} ({zip_path.stat().st_size/1024/1024:.0f} MB, {len(names)} קבצים בפנים)")
+    return zip_path
+
 def load_history():
     if HISTORY_FILE.exists():
         return {line.strip() for line in HISTORY_FILE.read_text(encoding="utf-8").splitlines() if line.strip()}
@@ -349,10 +360,10 @@ def process_episode(item_id, series_title, thumb_base, token, parent, history):
     out_dir.mkdir(exist_ok=True)
     files = build_html_parts(strips, title, out_dir)
     folder_id = create_folder(folder_name, parent, token)
-    for name in files:
-        upload_to_drive(out_dir / name, token, folder_id)
+    zip_path = zip_html_parts(out_dir, files, f"{folder_name}.zip")
+    upload_to_drive(zip_path, token, folder_id)
     save_history(item_id)
-    log(f"סיום פרק: {title} עלה לדרייב ב-{len(files)} קבצי HTML, נשמר בהיסטוריה")
+    log(f"סיום פרק: {title} עלה לדרייב כ-ZIP עם {len(files)} קבצי HTML, נשמר בהיסטוריה")
 
 
 def main():
