@@ -13,7 +13,7 @@ PROFILE_URL = f"https://jewishstatus.com/profile/{CREATOR_SLUG}"
 VIEWER_URL = f"https://jewishstatus.com/c/{CREATOR_SLUG}"
 
 LATEST_COUNT = 20
-MAX_EMBED_MB = 12
+# כל המדיה מוטמעת בתוך ה-HTML, בלי מגבלת גודל
 
 OUTPUT_DIR = Path("downloads")
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -121,14 +121,46 @@ def get_daily_subfolder(token, sub_name):
 def upload_to_drive(file_path: Path, token: str, folder_id: str):
     import json
     metadata = {"name": file_path.name, "parents": [folder_id]}
-    files = {
-        "metadata": ("metadata", json.dumps(metadata), "application/json"),
-        "file": (file_path.name, open(file_path, "rb"), "application/octet-stream"),
-    }
     headers = {"Authorization": f"Bearer {token}"}
-    r = requests.post("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", headers=headers, files=files, timeout=600)
-    r.raise_for_status()
-    log(f"הועלה לדרייב: {file_path.name}")
+    size = file_path.stat().st_size
+    if size <= 5 * 1024 * 1024:
+        with open(file_path, "rb") as fh:
+            files = {
+                "metadata": ("metadata", json.dumps(metadata), "application/json"),
+                "file": (file_path.name, fh, "application/octet-stream"),
+            }
+            r = requests.post(
+                "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+                headers=headers, files=files, timeout=600)
+        r.raise_for_status()
+    else:
+        # HTML עם כל הסרטונים מוטמעים יכול להיות גדול: העלאה מתחדשת (resumable)
+        init = requests.post(
+            "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable",
+            headers={**headers,
+                     "Content-Type": "application/json; charset=UTF-8",
+                     "X-Upload-Content-Type": "application/octet-stream",
+                     "X-Upload-Content-Length": str(size)},
+            json=metadata, timeout=60)
+        init.raise_for_status()
+        session_url = init.headers["Location"]
+        chunk_size = 8 * 1024 * 1024
+        offset = 0
+        with open(file_path, "rb") as fh:
+            while offset < size:
+                chunk = fh.read(chunk_size)
+                end = offset + len(chunk) - 1
+                r = requests.put(
+                    session_url, data=chunk,
+                    headers={"Content-Length": str(len(chunk)),
+                             "Content-Range": f"bytes {offset}-{end}/{size}"},
+                    timeout=600)
+                if r.status_code in (200, 201):
+                    break
+                if r.status_code != 308:
+                    r.raise_for_status()
+                offset = end + 1
+    log(f"הועלה לדרייב: {file_path.name} ({round(size/1024/1024,2)} MB)")
 
 def discover_targets(page):
     """מחזיר את הסטטוסים האחרונים מהחדש לישן.
@@ -258,9 +290,8 @@ def download_one(page, url: str, prefix: str, seq: int):
     return None
 
 def build_html_feed(cards: list[dict]):
-    max_embed_bytes = MAX_EMBED_MB * 1024 * 1024
     cards_html = []
-    large_files = []
+    large_files = []  # נשאר ריק: הכל מוטמע ב-HTML
     for c in cards:
         label = html.escape(c["label"])
         media_blocks = []
@@ -271,16 +302,14 @@ def build_html_feed(cards: list[dict]):
             maintype, subtype = MIME_BY_EXT.get(ext, ("application", "octet-stream"))
             mime = f"{maintype}/{subtype}"
             size = fp.stat().st_size
-            if size <= max_embed_bytes:
-                b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
-                data_uri = f"data:{mime};base64,{b64}"
-                if maintype == "video":
-                    media_blocks.append(f'<div class="media-box"><video controls playsinline preload="metadata" src="{data_uri}"></video></div>')
-                elif maintype == "image":
-                    media_blocks.append(f'<div class="media-box"><img src="{data_uri}" alt="{label}" /></div>')
-            else:
-                large_files.append(fp)
-                media_blocks.append(f'<div class="media-note">קובץ גדול ({round(size/1024/1024,2)} MB): <strong>{html.escape(fp.name)}</strong></div>')
+            # מטמיעים כל קובץ, גם סרטון גדול, כדי שה-HTML יהיה שלם בפני עצמו
+            b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
+            data_uri = f"data:{mime};base64,{b64}"
+            if maintype == "video":
+                media_blocks.append(f'<div class="media-box"><video controls playsinline preload="metadata" src="{data_uri}"></video></div>')
+            elif maintype == "image":
+                media_blocks.append(f'<div class="media-box"><img src="{data_uri}" alt="{label}" /></div>')
+            log(f"מוטמע ב-HTML: {fp.name} ({round(size/1024/1024,2)} MB)")
         if not media_blocks:
             continue
         cards_html.append(f"""<article class="status-card"><div class="status-header"><span class="status-badge">סטטוס #{c["num"]}</span><span class="status-label">{label}</span></div>{"".join(media_blocks)}</article>""")
