@@ -1,8 +1,12 @@
+
 name: דער ירושלימער - סרטון אחרון לדרייב
 
 # הפעלה ידנית בלבד: לוחצים Run workflow כשעולה סרטון חדש.
 # אין תזמון ואין סריקה קבועה.
 on:
+  push:
+    paths:
+      - 'yiddish24_trigger.txt'
   workflow_dispatch:
     inputs:
       target_mb:
