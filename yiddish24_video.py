@@ -20,6 +20,7 @@ TARGET_MB = float(os.getenv("TARGET_MB", "180") or 180)
 STRIP_MINUTES = float(os.getenv("STRIP_MINUTES", "2") or 2)
 EPISODES = max(1, int(float(os.getenv("EPISODES", "2") or 2)))
 WORK = Path("yiddish24_work")
+HISTORY_FILE = Path("yiddish24_history.txt")
 
 
 def log(msg):
@@ -297,13 +298,28 @@ a{{color:#8ecbff;font-size:1.3rem}}</style></head><body>
     return ["index.html"] + names
 
 
-def process_episode(item_id, series_title, token, parent):
+def load_history():
+    if HISTORY_FILE.exists():
+        return {line.strip() for line in HISTORY_FILE.read_text(encoding="utf-8").splitlines() if line.strip()}
+    return set()
+
+
+def save_history(item_id):
+    with open(HISTORY_FILE, "a", encoding="utf-8") as fh:
+        fh.write(item_id + "\n")
+
+
+def process_episode(item_id, series_title, token, parent, history):
     video_url, page_title = find_video_url(item_id)
     title = series_title or page_title or f"סרטון {item_id}"
     folder_title = re.sub(r"[\\/:*?\"<>|]", " ", title).strip()[:80] or f"סרטון {item_id}"
     folder_name = f"{folder_title} ({item_id})"
+    if item_id in history:
+        log(f"מדלג, כבר בהיסטוריה: {title} (פריט {item_id})")
+        return
     if folder_exists_anywhere(folder_name, token):
-        log(f"מדלג, כבר עלה בעבר: {title} (פריט {item_id})")
+        log(f"מדלג, כבר עלה בעבר לדרייב: {title} (פריט {item_id})")
+        save_history(item_id)
         return
     log(f"מטפל בפרק: {title} (פריט {item_id})")
     ep_work = WORK / item_id
@@ -317,7 +333,8 @@ def process_episode(item_id, series_title, token, parent):
     folder_id = create_folder(folder_name, parent, token)
     for name in files:
         upload_to_drive(out_dir / name, token, folder_id)
-    log(f"סיום פרק: {title} עלה לדרייב ב-{len(files)} קבצי HTML")
+    save_history(item_id)
+    log(f"סיום פרק: {title} עלה לדרייב ב-{len(files)} קבצי HTML, נשמר בהיסטוריה")
 
 
 def main():
@@ -326,8 +343,10 @@ def main():
     log(f"בודק {len(episodes)} פרקים אחרונים כדי לא לפספס")
     token = get_access_token()
     parent = get_daily_subfolder(token, "דער ירושלימער")
+    history = load_history()
+    log(f"בהיסטוריה כבר {len(history)} פרקים")
     for item_id, series_title in episodes:
-        process_episode(item_id, series_title, token, parent)
+        process_episode(item_id, series_title, token, parent, history)
     log("סיום: כל הפרקים האחרונים טופלו")
 
 
