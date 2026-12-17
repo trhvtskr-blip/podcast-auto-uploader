@@ -18,6 +18,7 @@ SERIES_URL = f"https://www.yiddish24.com/video/{SERIES_ID}"
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
 TARGET_MB = float(os.getenv("TARGET_MB", "180") or 180)
 STRIP_MINUTES = float(os.getenv("STRIP_MINUTES", "2") or 2)
+EPISODES = max(1, int(float(os.getenv("EPISODES", "2") or 2)))
 WORK = Path("yiddish24_work")
 
 
@@ -58,6 +59,16 @@ def create_folder(name, parent_id, token):
 
 def get_or_create_folder(name, parent_id, token):
     return find_folder(name, parent_id, token) or create_folder(name, parent_id, token)
+
+
+def folder_exists_anywhere(name, token):
+    """בודק אם תיקיית הפרק כבר קיימת בדרייב (מכל יום), כדי לא להעלות כפול."""
+    safe = name.replace("'", "\\'")
+    q = f"name='{safe}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+    r = requests.get("https://www.googleapis.com/drive/v3/files",
+                     headers={"Authorization": f"Bearer {token}"},
+                     params={"q": q, "fields": "files(id,name)"}, timeout=30)
+    return bool(r.json().get("files"))
 
 
 def get_daily_subfolder(token, sub_name):
@@ -111,7 +122,7 @@ def strip_tags(fragment):
     return re.sub(r"\s+", " ", html_mod.unescape(text)).strip()
 
 
-def find_latest():
+def find_latest(count=2):
     r = requests.get(SERIES_URL, headers=UA, timeout=60)
     r.raise_for_status()
     page = r.text
@@ -122,15 +133,16 @@ def find_latest():
             seen.append(m.group(1))
     if not seen:
         raise SystemExit("לא נמצאו סרטונים בדף הסדרה")
-    item_id = seen[0]
     log(f"פריטים בדף הסדרה (מהחדש): {seen[:5]}")
-    # כותרת: טקסט הקישור הראשון לפריט הזה
-    title = ""
-    m = re.search(rf'<a[^>]+href="[^"]*/video/items/{SERIES_ID}/{item_id}"[^>]*>(.*?)</a>',
-                  page, re.S)
-    if m:
-        title = strip_tags(m.group(1))
-    return item_id, title
+    result = []
+    for item_id in seen[:count]:
+        title = ""
+        m = re.search(rf'<a[^>]+href="[^"]*/video/items/{SERIES_ID}/{item_id}"[^>]*>(.*?)</a>',
+                      page, re.S)
+        if m:
+            title = strip_tags(m.group(1))
+        result.append((item_id, title))
+    return result
 
 
 def find_video_url(item_id):
@@ -285,26 +297,38 @@ a{{color:#8ecbff;font-size:1.3rem}}</style></head><body>
     return ["index.html"] + names
 
 
-def main():
-    WORK.mkdir(exist_ok=True)
-    item_id, series_title = find_latest()
+def process_episode(item_id, series_title, token, parent):
     video_url, page_title = find_video_url(item_id)
     title = series_title or page_title or f"סרטון {item_id}"
-    # כותרת מדף הסדרה עלולה לכלול תאריך/משך; משאירים קצר ובטוח לשם תיקייה
     folder_title = re.sub(r"[\\/:*?\"<>|]", " ", title).strip()[:80] or f"סרטון {item_id}"
-    log(f"הסרטון האחרון: {title} (פריט {item_id})")
-    src = WORK / "source.mp4"
+    folder_name = f"{folder_title} ({item_id})"
+    if folder_exists_anywhere(folder_name, token):
+        log(f"מדלג, כבר עלה בעבר: {title} (פריט {item_id})")
+        return
+    log(f"מטפל בפרק: {title} (פריט {item_id})")
+    ep_work = WORK / item_id
+    ep_work.mkdir(parents=True, exist_ok=True)
+    src = ep_work / "source.mp4"
     download(video_url, src)
-    strips = compress_and_strip(src, WORK / "strips")
-    out_dir = WORK / "html"
+    strips = compress_and_strip(src, ep_work / "strips")
+    out_dir = ep_work / "html"
     out_dir.mkdir(exist_ok=True)
     files = build_html_parts(strips, title, out_dir)
-    token = get_access_token()
-    parent = get_daily_subfolder(token, "דער ירושלימער")
-    folder_id = get_or_create_folder(f"{folder_title} ({item_id})", parent, token)
+    folder_id = create_folder(folder_name, parent, token)
     for name in files:
         upload_to_drive(out_dir / name, token, folder_id)
-    log(f"סיום: {title} עלה לדרייב ב-{len(files)} קבצי HTML")
+    log(f"סיום פרק: {title} עלה לדרייב ב-{len(files)} קבצי HTML")
+
+
+def main():
+    WORK.mkdir(exist_ok=True)
+    episodes = find_latest(EPISODES)
+    log(f"בודק {len(episodes)} פרקים אחרונים כדי לא לפספס")
+    token = get_access_token()
+    parent = get_daily_subfolder(token, "דער ירושלימער")
+    for item_id, series_title in episodes:
+        process_episode(item_id, series_title, token, parent)
+    log("סיום: כל הפרקים האחרונים טופלו")
 
 
 if __name__ == "__main__":
