@@ -289,6 +289,95 @@ def download_one(page, url: str, prefix: str, seq: int):
             continue
     return None
 
+
+def _strip_tags(fragment: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", fragment)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+def _caption_from_link_text(text: str) -> str:
+    # טקסט הקישור ברשימת הסטטוסים: "Dec 17, 2026 — הכיתוב" או רק תאריך
+    m = re.match(r"^[A-Z][a-z]{2} \d{1,2}, \d{4}\s*[\u2014\u2013-]\s*(.+)$", text)
+    if m:
+        return m.group(1).strip()
+    if re.match(r"^[A-Z][a-z]{2} \d{1,2}, \d{4}$", text):
+        return ""
+    return ""
+
+def _caption_from_status_page(page_html: str) -> str:
+    # כותרת הדף: "Velvel Kirshenbaum status, Dec 17, 2026: הכיתוב | JewishStatus"
+    for pattern in (
+        r'<meta[^>]+og:title[^>]+content="([^"]*)"',
+        r'<meta[^>]+content="([^"]*)"[^>]+og:title',
+        r"<title>([^<]*)</title>",
+    ):
+        m = re.search(pattern, page_html, re.I)
+        if m:
+            title = html.unescape(m.group(1)).strip()
+            tm = re.search(r"status, [^:]*:\s*(.+?)\s*\|\s*JewishStatus$", title)
+            if tm:
+                return tm.group(1).strip()
+    # תיאור: "Watch ... on JewishStatus. הכיתוב"
+    m = re.search(r'on JewishStatus\.\s*([^"]+)"', page_html)
+    if m:
+        return html.unescape(m.group(1)).strip()
+    return ""
+
+def fetch_captions(wanted: set[str]) -> dict[str, str]:
+    """ממפה מזהה מדיה -> כיתוב הסטטוס (הטקסט שמופיע מתחת למדיה בצופה).
+
+    דף היוצר (/c/) מכיל רשימת סטטוסים אחרונים עם קישור /s/<slug>/<post>
+    לכל סטטוס ועם הכיתוב בטקסט הקישור. פותחים כל קישור, מוצאים בדף
+    את מזהה המדיה מכתובת status-media/creators, ומחברים לכיתוב.
+    מחזיר גם כיתוב ריק לסטטוס שנמצא אבל אין לו כיתוב.
+    """
+    captions: dict[str, str] = {}
+    if not wanted:
+        return captions
+    headers = {"User-Agent": USER_AGENT}
+    try:
+        r = requests.get(VIEWER_URL, headers=headers, timeout=30)
+        r.raise_for_status()
+        list_html = r.text
+    except Exception as e:
+        log(f"לא הצלחתי להביא רשימת סטטוסים לכיתובים: {e}")
+        return captions
+    links = []
+    seen_hrefs = set()
+    for m in re.finditer(r'<a[^>]+href="([^"]*/s/[^"]+)"[^>]*>(.*?)</a>', list_html, re.S | re.I):
+        href = html.unescape(m.group(1)).split("?")[0]
+        if href in seen_hrefs:
+            continue
+        seen_hrefs.add(href)
+        links.append((href, _strip_tags(m.group(2))))
+    log(f"נמצאו {len(links)} קישורי סטטוסים לחיפוש כיתובים")
+    media_re = re.compile(
+        r"/status-media/(?:creators|thumbs)/[0-9a-f-]{36}/([0-9a-f-]{36})\.", re.I)
+    for href, link_text in links[:60]:
+        if len(captions) >= len(wanted):
+            break
+        url = href if href.startswith("http") else "https://jewishstatus.com" + href
+        try:
+            pr = requests.get(url, headers=headers, timeout=30)
+            if pr.status_code != 200:
+                continue
+            page_html = pr.text
+        except Exception as e:
+            log(f"שגיאה בפתיחת דף סטטוס לכיתוב {url[:90]}: {e}")
+            continue
+        mm = media_re.search(page_html)
+        if not mm:
+            continue
+        media_id = mm.group(1).lower()
+        if media_id not in wanted or media_id in captions:
+            continue
+        caption = _caption_from_link_text(link_text) or _caption_from_status_page(page_html)
+        captions[media_id] = caption
+        log(f"כיתוב ל-{media_id[:8]}: {caption if caption else '(אין כיתוב)'}")
+    missing = wanted - set(captions)
+    if missing:
+        log(f"לא נמצא דף סטטוס לכיתוב עבור: {[p[:8] for p in sorted(missing)]}")
+    return captions
+
 def build_html_feed(cards: list[dict]):
     cards_html = []
     large_files = []  # נשאר ריק: הכל מוטמע ב-HTML
@@ -312,8 +401,10 @@ def build_html_feed(cards: list[dict]):
             log(f"מוטמע ב-HTML: {fp.name} ({round(size/1024/1024,2)} MB)")
         if not media_blocks:
             continue
-        cards_html.append(f"""<article class="status-card"><div class="status-header"><span class="status-badge">סטטוס #{c["num"]}</span><span class="status-label">{label}</span></div>{"".join(media_blocks)}</article>""")
-    page_html = f"""<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>סטטוסים — JewishStatus</title><style>* {{ box-sizing: border-box; }} body {{ margin:0; padding:20px 14px 48px; background:#0f1714; color:#f3f6f4; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }} .feed-wrap {{ max-width:540px; margin:0 auto; display:flex; flex-direction:column; gap:18px; }} .feed-title {{ text-align:center; font-size:1.25rem; font-weight:700; color:#86efac; }} .status-card {{ background:linear-gradient(160deg,#163828 0%,#12261d 100%); border:1px solid rgba(134,239,172,0.22); border-radius:18px; padding:16px; }} .status-header {{ display:flex; gap:8px; margin-bottom:12px; font-size:0.85rem; color:#bbf7d0; }} .status-badge {{ background:#16a34a; color:#fff; font-weight:700; padding:3px 10px; border-radius:999px; }} .media-box {{ margin-top:10px; border-radius:12px; overflow:hidden; background:#000; }} .media-box img,.media-box video {{ display:block; width:100%; max-height:75vh; object-fit:contain; }} .media-note {{ margin-top:10px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.08); font-size:0.88rem; color:#fde68a; }}</style></head><body><main class="feed-wrap"><div class="feed-title">סטטוסים — JewishStatus</div>{"".join(cards_html)}</main></body></html>"""
+        caption = (c.get("caption") or "").strip()
+        caption_html = f'<div class="status-caption">{html.escape(caption)}</div>' if caption else ""
+        cards_html.append(f"""<article class="status-card"><div class="status-header"><span class="status-badge">סטטוס #{c["num"]}</span><span class="status-label">{label}</span></div>{"".join(media_blocks)}{caption_html}</article>""")
+    page_html = f"""<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>סטטוסים — JewishStatus</title><style>* {{ box-sizing: border-box; }} body {{ margin:0; padding:20px 14px 48px; background:#0f1714; color:#f3f6f4; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }} .feed-wrap {{ max-width:540px; margin:0 auto; display:flex; flex-direction:column; gap:18px; }} .feed-title {{ text-align:center; font-size:1.25rem; font-weight:700; color:#86efac; }} .status-card {{ background:linear-gradient(160deg,#163828 0%,#12261d 100%); border:1px solid rgba(134,239,172,0.22); border-radius:18px; padding:16px; }} .status-header {{ display:flex; gap:8px; margin-bottom:12px; font-size:0.85rem; color:#bbf7d0; }} .status-badge {{ background:#16a34a; color:#fff; font-weight:700; padding:3px 10px; border-radius:999px; }} .media-box {{ margin-top:10px; border-radius:12px; overflow:hidden; background:#000; }} .media-box img,.media-box video {{ display:block; width:100%; max-height:75vh; object-fit:contain; }} .media-note {{ margin-top:10px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.08); font-size:0.88rem; color:#fde68a; }} .status-caption {{ margin-top:12px; padding:10px 12px; border-radius:10px; background:rgba(0,0,0,0.35); font-size:1rem; line-height:1.55; text-align:center; white-space:pre-wrap; word-break:break-word; }}</style></head><body><main class="feed-wrap"><div class="feed-title">סטטוסים — JewishStatus</div>{"".join(cards_html)}</main></body></html>"""
     HTML_FILE.write_text(page_html, encoding="utf-8")
     log(f"נוצר קובץ HTML: {HTML_FILE} ({round(HTML_FILE.stat().st_size/1024/1024,2)} MB)")
     return HTML_FILE, large_files
@@ -341,6 +432,7 @@ def main() -> None:
             log("אין סטטוסים חדשים")
             browser.close()
             return
+        captions = fetch_captions({pid for _, _, pid in targets})
         cards_data = []
         successful_pids = []
         downloaded_total = 0
@@ -363,7 +455,7 @@ def main() -> None:
                     item_files.append(saved)
                     downloaded_total += 1
             if item_files:
-                cards_data.append({"num": idx, "label": label, "files": item_files})
+                cards_data.append({"num": idx, "label": label, "files": item_files, "caption": captions.get(pid, "")})
                 successful_pids.append(pid)
             else:
                 log(f"לא נמצאה מדיה לפוסט {label}")
