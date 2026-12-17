@@ -7,10 +7,10 @@ from urllib.parse import unquote, urlparse
 import requests
 from playwright.sync_api import sync_playwright
 
-CREATOR_URLS = [
-    "https://jewishstatus.com/profile/הסטטוס-של-וועלווא",
-    "https://jewishstatus.com/c/הסטטוס-של-וועלווא",
-]
+CREATOR_SLUG = "הסטטוס-של-וועלווא"
+PROFILE_URL = f"https://jewishstatus.com/profile/{CREATOR_SLUG}"
+# ?post=<uuid> פותח את הצופה רק ב-/c/, לא ב-/profile/
+VIEWER_URL = f"https://jewishstatus.com/c/{CREATOR_SLUG}"
 
 LATEST_COUNT = 20
 MAX_EMBED_MB = 12
@@ -131,36 +131,45 @@ def upload_to_drive(file_path: Path, token: str, folder_id: str):
     log(f"הועלה לדרייב: {file_path.name}")
 
 def discover_targets(page):
+    """מחזיר את הסטטוסים האחרונים מהחדש לישן.
+
+    ה-UUID נשלף רק מכתובות מדיה (/status-media/<uuid>/ או
+    /status-media/thumbs/<uuid>/), לפי סדר הופעתן בגריד.
+    רגקס UUID חופשי על כל ה-HTML תופס גם מזהים שאינם סטטוסים.
+    """
     targets = []
     seen = set()
-    uuid_re = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-    for creator_url in CREATOR_URLS:
-        log(f"סורק דף יוצר: {creator_url}")
-        try:
-            page.goto(creator_url, wait_until="domcontentloaded", timeout=25000)
-            page.wait_for_timeout(4000)
-            for i in range(10):
-                page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                page.wait_for_timeout(1500)
-                if i > 4:
-                    html_now = page.content()
-                    if len(set(uuid_re.findall(html_now))) >= LATEST_COUNT + 5:
-                        break
-            content = page.content()
-            for m in uuid_re.finditer(content):
-                pid = m.group(0)
-                if pid in seen:
-                    continue
-                seen.add(pid)
-                targets.append((f"post_{len(targets)+1}_{pid[:8]}", f"{creator_url}?post={pid}", pid))
-                if len(targets) >= LATEST_COUNT:
-                    break
-            log(f"נמצאו {len(targets)} סטטוסים בדף")
-            if len(targets) >= 3:
-                break
-        except Exception as e:
-            log(f"שגיאה בסריקת {creator_url}: {e}")
-    return targets[:LATEST_COUNT]
+    media_uuid_re = re.compile(
+        r"/status-media/(?:thumbs/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+        re.I,
+    )
+    log(f"סורק דף יוצר: {PROFILE_URL}")
+    page.goto(PROFILE_URL, wait_until="domcontentloaded", timeout=25000)
+    page.wait_for_timeout(4000)
+    # "See all" מרחיב את הגריד לכל הסטטוסים, מקובצים מהחדש לישן
+    try:
+        page.get_by_text("See all", exact=False).first.click(timeout=5000)
+        page.wait_for_timeout(3000)
+        log("נלחץ See all")
+    except Exception as e:
+        log(f"לא נמצא See all, ממשיך עם הגריד הראשוני: {e}")
+    for i in range(6):
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        page.wait_for_timeout(1000)
+        if len(set(media_uuid_re.findall(page.content()))) >= LATEST_COUNT:
+            break
+    page.evaluate("window.scrollTo(0, 0)")
+    page.wait_for_timeout(1000)
+    for m in media_uuid_re.finditer(page.content()):
+        pid = m.group(1).lower()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        targets.append((f"post_{len(targets)+1}_{pid[:8]}", f"{VIEWER_URL}?post={pid}", pid))
+        if len(targets) >= LATEST_COUNT:
+            break
+    log(f"נמצאו {len(targets)} סטטוסים אחרונים: {[pid[:8] for _, _, pid in targets]}")
+    return targets
 
 def collect_media_for_post(page, post_id: str, post_url: str):
     # פותח רק את הפוסט הזה, ולוקח רק מדיה שמכילה את המספר שלו
@@ -289,6 +298,7 @@ def main() -> None:
             browser.close()
             return
         cards_data = []
+        successful_pids = []
         downloaded_total = 0
         seq = 0
         seen_global = set()
@@ -310,6 +320,7 @@ def main() -> None:
                     downloaded_total += 1
             if item_files:
                 cards_data.append({"num": idx, "label": label, "files": item_files})
+                successful_pids.append(pid)
             else:
                 log(f"לא נמצאה מדיה לפוסט {label}")
         browser.close()
@@ -322,7 +333,8 @@ def main() -> None:
         upload_to_drive(html_path, token, folder_id)
         for fp in large_files:
             upload_to_drive(fp, token, folder_id)
-        save_history([pid for _, _, pid in targets])
+        # רק סטטוסים שהורדו בהצלחה נכנסים להיסטוריה; כשל ינסה שוב בריצה הבאה
+        save_history(successful_pids)
         log(f"סיום: {downloaded_total} קבצים הועלו")
 
 if __name__ == "__main__":
