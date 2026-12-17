@@ -15,7 +15,10 @@ import requests
 
 SERIES_ID = 270
 SERIES_URL = f"https://www.yiddish24.com/video/{SERIES_ID}"
-UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
+UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
+      "Accept-Language": "he,en;q=0.8"}
+SESSION = requests.Session()
+SESSION.headers.update(UA)
 TARGET_MB = float(os.getenv("TARGET_MB", "180") or 180)
 STRIP_MINUTES = float(os.getenv("STRIP_MINUTES", "2") or 2)
 EPISODES = max(1, int(float(os.getenv("EPISODES", "2") or 2)))
@@ -124,7 +127,7 @@ def strip_tags(fragment):
 
 
 def find_latest(count=2):
-    r = requests.get(SERIES_URL, headers=UA, timeout=60)
+    r = SESSION.get(SERIES_URL, timeout=60)
     r.raise_for_status()
     page = r.text
     # קישורי פריטים בסדר הופעתם בדף הסדרה: הראשון הוא החדש ביותר
@@ -135,20 +138,31 @@ def find_latest(count=2):
     if not seen:
         raise SystemExit("לא נמצאו סרטונים בדף הסדרה")
     log(f"פריטים בדף הסדרה (מהחדש): {seen[:5]}")
+    # תמונה ממוזערת לכל פריט: שם הקובץ שלה זהה לשם קובץ הווידאו, רק סיומת שונה
+    thumbs = {}
+    for u in re.findall(r"https?://[^\s\"'<>]+-(\d+)\.jpg", page):
+        pass
+    for m in re.finditer(r"(https?://[^\s\"'<>]+-(\d+))\.jpg", page):
+        thumbs.setdefault(m.group(2), m.group(1))
     result = []
     for item_id in seen[:count]:
         title = ""
         m = re.search(rf'<a[^>]+href="[^"]*/video/items/{SERIES_ID}/{item_id}"[^>]*>(.*?)</a>',
                       page, re.S)
         if m:
-            title = strip_tags(m.group(1))
-        result.append((item_id, title))
+            alt = re.search(r'alt="([^"]+)"', m.group(1))
+            if alt:
+                title = strip_tags(alt.group(1))
+            if not title:
+                text = strip_tags(m.group(1))
+                title = text.split("דער ירושלימער")[0].strip()
+        result.append((item_id, title, thumbs.get(item_id, "")))
     return result
 
 
-def find_video_url(item_id):
+def find_video_url(item_id, thumb_base=""):
     url = f"https://www.yiddish24.com/video/items/{SERIES_ID}/{item_id}"
-    r = requests.get(url, headers=UA, timeout=60)
+    r = SESSION.get(url, timeout=60)
     r.raise_for_status()
     page = r.text.replace("\\/", "/").replace("&amp;", "&")
     title = ""
@@ -160,10 +174,13 @@ def find_video_url(item_id):
         if u not in mp4s:
             mp4s.append(u)
     log(f"כתובות mp4 בדף הפריט: {mp4s[:5]}")
-    if mp4s:
-        # מעדיפים את מארח הווידאו של האתר
-        mp4s.sort(key=lambda u: (0 if "yiddish24" in u else 1, -len(u)))
-        return mp4s[0], title
+    # בדף הפריט מופיעים סרטונים קשורים; רק קובץ שמסתיים במזהה הפריט הוא הפרק עצמו
+    mine = [u for u in mp4s if re.search(rf"-{item_id}\.mp4(\?|$)", u)]
+    if mine:
+        return mine[0], title
+    if thumb_base:
+        # שם התמונה הממוזערת מדף הסדרה = שם קובץ הווידאו
+        return thumb_base + ".mp4", title
     # גיבוי: תמונה ממוזערת עם אותו שם בסיס כמו קובץ הווידאו
     jpgs = []
     for u in re.findall(r"https?://[^\s\"'<>]+\.jpg(?:\?[^\s\"'<>]*)?", page):
@@ -173,7 +190,7 @@ def find_video_url(item_id):
     for jpg in jpgs:
         candidate = re.sub(r"\.jpg(\?.*)?$", ".mp4", jpg)
         try:
-            head = requests.head(candidate, headers=UA, timeout=30, allow_redirects=True)
+            head = SESSION.head(candidate, timeout=30, allow_redirects=True)
             ctype = head.headers.get("Content-Type", "")
             length = int(head.headers.get("Content-Length") or 0)
             log(f"בדיקת {candidate}: {head.status_code} {ctype} {length} bytes")
@@ -184,11 +201,12 @@ def find_video_url(item_id):
     raise SystemExit("לא נמצאה כתובת וידאו בדף הפריט")
 
 
-def download(url, dest: Path):
+def download(url, dest: Path, referer=""):
     log(f"מוריד: {url}")
     done = 0
     next_log = 50 * 1024 * 1024
-    with requests.get(url, headers=UA, stream=True, timeout=120) as r:
+    headers = {"Referer": referer or "https://www.yiddish24.com/", "Accept": "*/*"}
+    with SESSION.get(url, headers=headers, stream=True, timeout=120) as r:
         r.raise_for_status()
         total = int(r.headers.get("Content-Length") or 0)
         with open(dest, "wb") as fh:
@@ -309,8 +327,8 @@ def save_history(item_id):
         fh.write(item_id + "\n")
 
 
-def process_episode(item_id, series_title, token, parent, history):
-    video_url, page_title = find_video_url(item_id)
+def process_episode(item_id, series_title, thumb_base, token, parent, history):
+    video_url, page_title = find_video_url(item_id, thumb_base)
     title = series_title or page_title or f"סרטון {item_id}"
     folder_title = re.sub(r"[\\/:*?\"<>|]", " ", title).strip()[:80] or f"סרטון {item_id}"
     folder_name = f"{folder_title} ({item_id})"
@@ -325,7 +343,7 @@ def process_episode(item_id, series_title, token, parent, history):
     ep_work = WORK / item_id
     ep_work.mkdir(parents=True, exist_ok=True)
     src = ep_work / "source.mp4"
-    download(video_url, src)
+    download(video_url, src, referer=f"https://www.yiddish24.com/video/items/{SERIES_ID}/{item_id}")
     strips = compress_and_strip(src, ep_work / "strips")
     out_dir = ep_work / "html"
     out_dir.mkdir(exist_ok=True)
@@ -345,8 +363,8 @@ def main():
     parent = get_daily_subfolder(token, "דער ירושלימער")
     history = load_history()
     log(f"בהיסטוריה כבר {len(history)} פרקים")
-    for item_id, series_title in episodes:
-        process_episode(item_id, series_title, token, parent, history)
+    for item_id, series_title, thumb_base in episodes:
+        process_episode(item_id, series_title, thumb_base, token, parent, history)
     log("סיום: כל הפרקים האחרונים טופלו")
 
 
