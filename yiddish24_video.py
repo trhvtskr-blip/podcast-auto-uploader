@@ -20,7 +20,7 @@ UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, 
 SESSION = requests.Session()
 SESSION.headers.update(UA)
 TARGET_MB = float(os.getenv("TARGET_MB", "180") or 180)
-STRIP_MINUTES = float(os.getenv("STRIP_MINUTES", "2") or 2)
+STRIP_MINUTES = float(os.getenv("STRIP_MINUTES", "4") or 4)
 EPISODES = max(1, int(float(os.getenv("EPISODES", "2") or 2)))
 WORK = Path("yiddish24_work")
 HISTORY_FILE = Path("yiddish24_history.txt")
