@@ -125,9 +125,9 @@ def process_drive_file(name):
     names = core.build_html_parts(strips, stem, out_dir)
     parent = core.get_daily_subfolder(token, "סרטונים מהמחשב")
     folder_id = core.get_or_create_folder(stem, parent, token)
-    for fname in names:
-        core.upload_to_drive(out_dir / fname, token, folder_id)
-        core.log(f"עלה לדרייב: {fname}")
+    zip_path = core.zip_html_parts(out_dir, names, f"{stem}.zip")
+    core.upload_to_drive(zip_path, token, folder_id)
+    core.log(f"עלה לדרייב כ-ZIP: {zip_path.name}")
     core.log(f"סיום: {stem} - {len(names) - 1} חלקים בתיקיית היום / סרטונים מהמחשב / {stem}")
 
 
