@@ -133,90 +133,54 @@ def upload_to_drive(file_path: Path, token: str, folder_id: str):
 def discover_targets(page):
     """מחזיר את הסטטוסים האחרונים מהחדש לישן.
 
-    אוסף מזהי סטטוס מכתובות המדיה של האריחים בגריד, לפי סדר הופעתם
-    במסמך, תוך גלילה הדרגתית (הרשימה נטענת בעצלתיים). בנוסף רושם
-    ללוג אבחון: בקשות JSON של הדף ודוגמאות כתובות מדיה.
+    כתובת ממוזער בגריד היא /status-media/thumbs/<creator>/<media>.jpg:
+    המזהה הראשון הוא היוצר (קבוע), השני הוא הסטטוס. אוספים לפי סדר
+    הופעה במסמך תוך גלילה הדרגתית, כי הרשימה נטענת בעצלתיים.
+    מחזיר (label, thumb_url, media_id).
     """
-    uuid_re = re.compile(
-        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-    json_responses = []
-
-    def on_response(response):
-        try:
-            ct = response.headers.get("content-type", "").lower()
-            if "json" in ct and "jewishstatus" in response.url:
-                body = response.body()
-                if len(body) < 5_000_000:
-                    json_responses.append((response.url, body))
-        except Exception:
-            pass
-
-    page.on("response", on_response)
+    thumb_re = re.compile(
+        r"/status-media/thumbs/[0-9a-f-]{36}/([0-9a-f-]{36})\.[a-z0-9]+", re.I)
+    log(f"סורק דף יוצר: {PROFILE_URL}")
+    page.goto(PROFILE_URL, wait_until="domcontentloaded", timeout=25000)
+    page.wait_for_timeout(4000)
     try:
-        log(f"סורק דף יוצר: {PROFILE_URL}")
-        page.goto(PROFILE_URL, wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_timeout(4000)
-        try:
-            page.get_by_text("See all", exact=False).first.click(timeout=5000)
-            page.wait_for_timeout(3000)
-            log("נלחץ See all")
-        except Exception as e:
-            log(f"לא נמצא See all, ממשיך עם הגריד הראשוני: {e}")
+        page.get_by_text("See all", exact=False).first.click(timeout=5000)
+        page.wait_for_timeout(3000)
+        log("נלחץ See all")
+    except Exception as e:
+        log(f"לא נמצא See all, ממשיך עם הגריד הראשוני: {e}")
 
-        ordered_ids = []
-        seen = set()
-        sample_srcs = []
+    ordered = []
+    seen = set()
 
-        def collect_from_dom():
-            srcs = page.eval_on_selector_all(
-                "img, video, video source, a",
-                """els => els.map(e => e.currentSrc || e.src || e.poster ||
-                    e.getAttribute('data-src') || e.href || '').filter(Boolean)""")
-            for src in srcs:
-                if len(sample_srcs) < 15 and src not in sample_srcs:
-                    sample_srcs.append(src)
-                for m in uuid_re.finditer(src):
-                    pid = m.group(0).lower()
-                    if pid not in seen:
-                        seen.add(pid)
-                        ordered_ids.append(pid)
+    def collect_from_dom():
+        srcs = page.eval_on_selector_all(
+            "img, video, video source",
+            """els => els.map(e => e.currentSrc || e.src || e.poster ||
+                e.getAttribute('data-src') || '').filter(Boolean)""")
+        for src in srcs:
+            m = thumb_re.search(src)
+            if not m:
+                continue
+            pid = m.group(1).lower()
+            if pid not in seen:
+                seen.add(pid)
+                ordered.append((src, pid))
 
+    collect_from_dom()
+    for _ in range(40):
+        if len(ordered) >= LATEST_COUNT:
+            break
+        page.evaluate("window.scrollBy(0, 900)")
+        page.wait_for_timeout(400)
         collect_from_dom()
-        for _ in range(40):
-            if len(ordered_ids) >= LATEST_COUNT:
-                break
-            page.evaluate("window.scrollBy(0, 900)")
-            page.wait_for_timeout(400)
-            collect_from_dom()
 
-        # אבחון ללוג
-        log(f"בקשות JSON מהאתר: {len(json_responses)}")
-        for url, body in json_responses[:10]:
-            log(f"JSON {len(body)} בייט: {url[:160]}")
-            try:
-                data = json.loads(body)
-                if isinstance(data, dict):
-                    log(f"  מפתחות עליונים: {list(data.keys())[:15]}")
-                elif isinstance(data, list) and data and isinstance(data[0], dict):
-                    log(f"  רשימה באורך {len(data)}, מפתחות פריט ראשון: {list(data[0].keys())[:15]}")
-            except Exception:
-                pass
-        log(f"דוגמאות כתובות מדיה מהגריד ({len(sample_srcs)}):")
-        for src in sample_srcs:
-            log(f"  {src[:160]}")
-        html_content = page.content()
-        log(f"UUID בכל ה-HTML: {len(set(uuid_re.findall(html_content)))}, "
-            f"מתוכם בכתובות status-media: "
-            f"{len(set(re.findall(r'/status-media/(?:thumbs/)?([0-9a-f-]{36})', html_content, re.I)))}")
-
-        targets = [
-            (f"post_{i+1}_{pid[:8]}", f"{VIEWER_URL}?post={pid}", pid)
-            for i, pid in enumerate(ordered_ids[:LATEST_COUNT])
-        ]
-        log(f"נמצאו {len(targets)} סטטוסים אחרונים: {[pid[:8] for _, _, pid in targets]}")
-        return targets
-    finally:
-        page.remove_listener("response", on_response)
+    targets = [
+        (f"post_{i+1}_{pid[:8]}", thumb_url, pid)
+        for i, (thumb_url, pid) in enumerate(ordered[:LATEST_COUNT])
+    ]
+    log(f"נמצאו {len(targets)} סטטוסים אחרונים: {[pid[:8] for _, _, pid in targets]}")
+    return targets
 
 def collect_media_for_post(page, post_id: str, post_url: str):
     # פותח רק את הפוסט הזה, ולוקח רק מדיה שמכילה את המספר שלו
@@ -253,8 +217,12 @@ def download_one(page, url: str, prefix: str, seq: int):
     # מנסה קודם קובץ מלא בלי thumbs, אחר כך את הממוזער
     candidates = []
     if "/thumbs/" in url:
+        # הקובץ המלא באותו נתיב בלי thumbs, אבל הסיומת לא ידועה:
+        # ממוזער תמיד .jpg, גם כשהמקור וידאו. מנסים וידאו קודם.
         full_url = url.replace("/thumbs/", "/")
-        candidates.append(full_url)
+        stem = full_url.rsplit(".", 1)[0]
+        for ext in (".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp"):
+            candidates.append(stem + ext)
         candidates.append(url)
     else:
         candidates.append(url)
@@ -351,8 +319,8 @@ def main() -> None:
         seen_global = set()
         for idx, (label, post_url, pid) in enumerate(targets, start=1):
             log(f"\n--- בודק {idx}. {label} - {pid} ---")
-            media_urls = collect_media_for_post(page, pid, post_url)
-            log(f"נמצאו {len(media_urls)} כתובות מדיה לפוסט הזה")
+            media_urls = [post_url]  # כתובת הממוזער מהגריד; ההורדה גוזרת ממנה את הקובץ המלא
+            log(f"כתובת מדיה מהגריד: {post_url[:120]}")
             for u in media_urls:
                 log(f"מדיה: {u[:120]}")
             item_files = []
