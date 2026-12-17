@@ -14,6 +14,7 @@
 שורה 5 (רשות): כמה פרקים לבדוק (רק ל-yiddish24)
 """
 import os
+import re
 from pathlib import Path
 
 import requests
@@ -55,6 +56,21 @@ def read_request():
 
 
 def find_drive_file(name, token):
+    m = re.search(r"/file/d/([\w-]{10,})", name) or re.search(r"[?&]id=([\w-]{10,})", name)
+    if m:
+        file_id = m.group(1)
+        r = requests.get(
+            f"https://www.googleapis.com/drive/v3/files/{file_id}",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"fields": "id,name,size,mimeType"},
+            timeout=60,
+        )
+        if r.status_code == 404:
+            raise SystemExit("הקישור לא נמצא בדרייב או שאין לך גישה אליו")
+        r.raise_for_status()
+        chosen = r.json()
+        core.log(f"מהקישור: {chosen['name']} ({int(chosen.get('size', 0)) / 1024 / 1024:.0f} MB)")
+        return chosen
     safe = name.replace("'", "\\'")
     q = f"name contains '{safe}' and trashed = false"
     r = requests.get(
