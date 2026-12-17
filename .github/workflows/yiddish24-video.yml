@@ -16,7 +16,7 @@ on:
       strip_minutes:
         description: 'אורך כל רצועה (דקות)'
         required: true
-        default: '2'
+        default: '4'
 
 permissions:
   contents: write
