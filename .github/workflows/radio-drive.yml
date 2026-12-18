@@ -1,6 +1,9 @@
 name:  גלי ישראל
 
 on:
+  push:
+    paths:
+      - 'radio_trigger.txt'
   schedule:
     # שרון גל - מתחיל 05:30 ישראל = 03:30 UTC, עם באפר של 2.5 שעות לפני 08:00
     - cron: '30 3 * * 0-4'
@@ -45,6 +48,14 @@ jobs:
           # אם הפעלת ידנית - לוקח את מה שבחרת
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "PROGRAM=${{ github.event.inputs.program }}" >> $GITHUB_ENV
+          # הפעלה מהטריגר החיצוני - בוחר לפי השעה (UTC)
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            HOUR=$(date -u +%H)
+            if [ "$HOUR" -lt 7 ]; then
+              echo "PROGRAM=sharon_gal" >> $GITHUB_ENV
+            else
+              echo "PROGRAM=patehi_zamri" >> $GITHUB_ENV
+            fi
           # אם זה ההרצה של 03:30 UTC - זה שרון גל
           elif [ "${{ github.event.schedule }}" = "30 3 * * 0-4" ]; then
             echo "PROGRAM=sharon_gal" >> $GITHUB_ENV
