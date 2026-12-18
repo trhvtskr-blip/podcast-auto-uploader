@@ -5,10 +5,19 @@ on:
     paths:
       - 'radio_trigger.txt'
   schedule:
-    # שרון גל - מתחיל 05:30 ישראל = 03:30 UTC, עם באפר של 2.5 שעות לפני 08:00
-    - cron: '30 3 * * 0-4'
-    # פתחי וזמרי - מתחיל 07:30 ישראל = 05:30 UTC, עם באפר של 2.5 שעות לפני 10:00
-    - cron: '30 5 * * 0-4'
+    # כמה ניסיונות בבוקר כי התזמון של גיטהאב מאחר בשעות.
+    # רק הראשון שמגיע מקליט (סימון בהיסטוריה בגיטהאב), השאר מדלגים.
+    # שרון גל 08:00-09:00 ישראל - ניסיונות 05:37 עד 07:37 ישראל
+    - cron: '37 3 * * 0-4'
+    - cron: '7 4 * * 0-4'
+    - cron: '37 4 * * 0-4'
+    - cron: '7 5 * * 0-4'
+    - cron: '37 5 * * 0-4'
+    # פתחי וזמרי 10:00-12:00 ישראל - ניסיונות 08:07 עד 09:37 ישראל
+    - cron: '7 6 * * 0-4'
+    - cron: '37 6 * * 0-4'
+    - cron: '7 7 * * 0-4'
+    - cron: '37 7 * * 0-4'
   workflow_dispatch:
     inputs:
       program:
@@ -19,6 +28,9 @@ on:
         options:
           - sharon_gal
           - patehi_zamri
+
+permissions:
+  contents: write
 
 jobs:
   record:
@@ -56,8 +68,8 @@ jobs:
             else
               echo "PROGRAM=patehi_zamri" >> $GITHUB_ENV
             fi
-          # אם זה ההרצה של 03:30 UTC - זה שרון גל
-          elif [ "${{ github.event.schedule }}" = "30 3 * * 0-4" ]; then
+          # ניסיונות הבוקר של שרון גל (UTC)
+          elif [ "${{ github.event.schedule }}" = "37 3 * * 0-4" ] || [ "${{ github.event.schedule }}" = "7 4 * * 0-4" ] || [ "${{ github.event.schedule }}" = "37 4 * * 0-4" ] || [ "${{ github.event.schedule }}" = "7 5 * * 0-4" ] || [ "${{ github.event.schedule }}" = "37 5 * * 0-4" ]; then
             echo "PROGRAM=sharon_gal" >> $GITHUB_ENV
           # אם זה ההרצה של 05:30 UTC - זה פתחי וזמרי
           else
@@ -65,7 +77,31 @@ jobs:
           fi
           echo "בחרתי תוכנית: $PROGRAM"
 
+      - name: Claim today's recording
+        id: claim
+        run: |
+          TODAY=$(TZ=Asia/Jerusalem date +%d-%m-%Y)
+          LINE="$TODAY $PROGRAM"
+          touch radio_history.txt
+          if grep -qxF "$LINE" radio_history.txt; then
+            echo "כבר הוקלט היום: $LINE - מדלג"
+            echo "go=false" >> $GITHUB_OUTPUT
+          else
+            echo "$LINE" >> radio_history.txt
+            git config user.name "github-actions"
+            git config user.email "github-actions@github.com"
+            git add radio_history.txt
+            git commit -m "Radio claim: $LINE"
+            if git push; then
+              echo "go=true" >> $GITHUB_OUTPUT
+            else
+              echo "ריצה אחרת תפסה קודם - מדלג"
+              echo "go=false" >> $GITHUB_OUTPUT
+            fi
+          fi
+
       - name: Record and Upload to Drive
+        if: steps.claim.outputs.go == 'true'
         env:
           PROGRAM: ${{ env.PROGRAM }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
