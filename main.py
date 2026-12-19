@@ -127,8 +127,8 @@ def main():
     token = get_token()
     root_id = os.environ["DRIVE_FOLDER_ID"]
     today = datetime.now().strftime("%d-%m-%Y")
-    day_folder = get_or_create_folder(token, today, root_id)
-    podcasts_folder = get_or_create_folder(token, "Podcasts", day_folder)
+    cat_folder = get_or_create_folder(token, "פודקאסטים", root_id)
+    podcasts_folder = get_or_create_folder(token, today, cat_folder)
     # תיקייה בשם Podcasts בתוך תיקיית היום, כדי שיהיה כמו שביקשת: יום / פודקאסטים
     # אם כבר יש תיקיית Podcasts בתוך היום, נשתמש בה
     history = load_history()
@@ -213,7 +213,7 @@ def main():
                         os.remove(zip_path)
                 except:
                     pass
-    print(f"סיום. {total_new} פרקים חדשים עלו היום לתיקיית היום / פודקאסטים")
+    print(f"סיום. {total_new} פרקים חדשים עלו היום לתיקיית פודקאסטים / היום")
 
 if __name__ == "__main__":
     main()

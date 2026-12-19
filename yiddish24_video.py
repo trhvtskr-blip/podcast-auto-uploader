@@ -80,8 +80,8 @@ def get_daily_subfolder(token, sub_name):
     from datetime import datetime, timedelta
     root = os.getenv("DRIVE_FOLDER_ID", "").strip()
     today = (datetime.utcnow() + timedelta(hours=2)).strftime("%d-%m-%Y")
-    daily_id = get_or_create_folder(today, root, token)
-    return get_or_create_folder(sub_name, daily_id, token)
+    cat_id = get_or_create_folder(sub_name, root, token)
+    return get_or_create_folder(today, cat_id, token)
 
 
 def upload_to_drive(file_path: Path, token: str, folder_id: str):

@@ -58,14 +58,14 @@ def create_folder(name, parent_id, token):
 def get_daily_subfolder(token, sub_name):
     root = os.getenv("DRIVE_FOLDER_ID", "").strip()
     today = (datetime.now() + timedelta(hours=2)).strftime("%d-%m-%Y")
-    daily_id = find_folder(today, root, token)
-    if not daily_id:
-        daily_id = create_folder(today, root, token)
-        log(f"נוצרה תיקיית יום חדשה: {today}")
-    sub_id = find_folder(sub_name, daily_id, token)
+    cat_id = find_folder(sub_name, root, token)
+    if not cat_id:
+        cat_id = create_folder(sub_name, root, token)
+        log(f"נוצרה תיקיית קטגוריה חדשה: {sub_name}")
+    sub_id = find_folder(today, cat_id, token)
     if not sub_id:
-        sub_id = create_folder(sub_name, daily_id, token)
-        log(f"נוצרה תת-תיקייה: {sub_name}")
+        sub_id = create_folder(today, cat_id, token)
+        log(f"נוצרה תיקיית יום: {today}")
     return sub_id
 
 def upload_to_drive(file_path, token, folder_id):
