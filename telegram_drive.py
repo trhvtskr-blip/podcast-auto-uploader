@@ -227,6 +227,12 @@ def fetch_channel_messages(username):
     return [all_msgs[i] for i in sorted_ids]
 
 def main():
+    # עצירה זמנית (2026-12-19): ריצה אוטומטית מתוזמנת עוצרת מיד ולא מורידה כלום.
+    # הרצה ידנית מהכפתור (workflow_dispatch) ממשיכה לעבוד כרגיל.
+    # כדי להחזיר את הריצה האוטומטית בעתיד, מסירים את שלוש השורות הבאות.
+    if os.getenv("GITHUB_EVENT_NAME") == "schedule":
+        log("הרצת הטלגרם האוטומטית מופסקת בינתיים - לא מוריד כלום")
+        return
     history = load_history()
     last_run = load_last_run()
     filter_time = last_run - timedelta(minutes=10)
