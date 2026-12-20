@@ -55,18 +55,18 @@ def create_folder(name, parent_id, token):
     r.raise_for_status()
     return r.json()["id"]
 
-def get_daily_subfolder(token, sub_name):
-    root = os.getenv("DRIVE_FOLDER_ID", "").strip()
+def get_daily_subfolder(token, program_hebrew):
+    # מבנה שחיים ביקש: בחוץ תיקיית רדיו, בתוכה תיקייה לכל תוכנית,
+    # ובתוכה תיקייה לכל יום עם תאריך: רדיו/פתחי וזמרי/20-12-2026
     today = (datetime.now() + timedelta(hours=2)).strftime("%d-%m-%Y")
-    cat_id = find_folder(sub_name, root, token)
-    if not cat_id:
-        cat_id = create_folder(sub_name, root, token)
-        log(f"נוצרה תיקיית קטגוריה חדשה: {sub_name}")
-    sub_id = find_folder(today, cat_id, token)
-    if not sub_id:
-        sub_id = create_folder(today, cat_id, token)
-        log(f"נוצרה תיקיית יום: {today}")
-    return sub_id
+    parent_id = "root"
+    for name in ("רדיו", program_hebrew, today):
+        folder_id = find_folder(name, parent_id, token)
+        if not folder_id:
+            folder_id = create_folder(name, parent_id, token)
+            log(f"נוצרה תיקייה חדשה: {name}")
+        parent_id = folder_id
+    return parent_id
 
 def upload_to_drive(file_path, token, folder_id):
     metadata = {"name": Path(file_path).name, "parents": [folder_id]}
@@ -177,7 +177,7 @@ def main():
 
     # העלאה לדרייב - לתוך תיקיית היום / רדיו
     token = get_access_token()
-    folder_id = get_daily_subfolder(token, "רדיו")
+    folder_id = get_daily_subfolder(token, hebrew_name)
     upload_to_drive(final_file, token, folder_id)
 
     # מוחק מהמחשב של גיטהאב - לא שומר שם
