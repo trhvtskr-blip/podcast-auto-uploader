@@ -19,6 +19,8 @@ PROGRAMS = {
     "patehi_zamri": {"hebrew": "פתחי וזמרי", "page_id": 1},
 }
 
+HISTORY_FILE = Path("archive_history.txt")
+
 STRIP_LEN = 255      # 4:15 דקות
 STRIP_STEP = 254     # חפיפה של שנייה אחת
 
@@ -150,16 +152,32 @@ def cut_strips(src, label, date_folder, zip_name):
     return zip_name
 
 
-def process_program(key, date_obj, token):
+def load_history():
+    if HISTORY_FILE.exists():
+        return set(HISTORY_FILE.read_text(encoding="utf-8").splitlines())
+    return set()
+
+
+def save_history(history):
+    HISTORY_FILE.write_text("\n".join(sorted(history)) + "\n", encoding="utf-8")
+
+
+def process_program(key, date_obj, token, history):
     info = PROGRAMS[key]
     hebrew = info["hebrew"]
     date_folder = date_obj.strftime("%d-%m-%Y")
     date_site = date_obj.strftime("%d.%m.%Y")
     zip_name = f"גלי ישראל - {hebrew} - {date_folder} - רצועות.zip"
 
+    line = f"{date_folder} {key}"
+    if line in history:
+        log(f"{hebrew}: כבר בהיסטוריה ({line}) - מדלג, גם אם נמחק מהדרייב")
+        return
+
     folder_id = get_daily_subfolder(token, hebrew, date_folder)
     if file_exists_in_folder(zip_name, folder_id, token):
-        log(f"{hebrew}: כבר יש ZIP בדרייב להיום - מדלג")
+        log(f"{hebrew}: כבר יש ZIP בדרייב להיום - מדלג ורושם בהיסטוריה")
+        history.add(line)
         return
 
     url = find_archive_url(info["page_id"], date_site)
@@ -174,6 +192,7 @@ def process_program(key, date_obj, token):
 
     cut_strips(src, hebrew, date_folder, zip_name)
     upload_to_drive(zip_name, token, folder_id)
+    history.add(line)
     log(f"{hebrew}: גמור - רדיו/{hebrew}/{date_folder}")
 
 
@@ -191,15 +210,17 @@ def main():
         return
 
     keys = list(PROGRAMS) if program == "all" else [program]
+    history = load_history()
     token = get_access_token()
     for key in keys:
         if key not in PROGRAMS:
             log(f"תוכנית לא מוכרת: {key}")
             continue
         try:
-            process_program(key, date_obj, token)
+            process_program(key, date_obj, token, history)
         except Exception as e:
             log(f"{PROGRAMS[key]['hebrew']}: שגיאה - {e}")
+    save_history(history)
 
 
 if __name__ == "__main__":
