@@ -14,9 +14,16 @@ import requests
 # עם חפיפה של שנייה, ומעלה ZIP אחד לדרייב: רדיו/<תוכנית>/<תאריך>
 
 PROGRAMS = {
-    "sharon_gal": {"hebrew": "שרון גל", "page_id": 3},
-    "shay_goldstein": {"hebrew": "שי גולדשטיין", "page_id": 3193},
-    "patehi_zamri": {"hebrew": "פתחי וזמרי", "page_id": 1},
+    "sharon_gal": {"hebrew": "שרון גל", "page_id": 3, "prefix": "saron"},
+    "shay_goldstein": {"hebrew": "שי גולדשטיין", "page_id": 3193, "prefix": "sai"},
+    "patehi_zamri": {"hebrew": "פתחי וזמרי", "page_id": 1, "prefix": "fat"},
+}
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "he-IL,he;q=0.9,en;q=0.8",
 }
 
 HISTORY_FILE = Path("archive_history.txt")
@@ -36,8 +43,10 @@ def israel_today():
 def find_archive_url(page_id, date_str):
     """date_str בפורמט DD.MM.YYYY - מחפש בדף התוכנית את הקובץ המלא של אותו יום"""
     r = requests.get(f"https://gly.co.il/program?id={page_id}",
-                     headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
-    r.raise_for_status()
+                     headers=HEADERS, timeout=60)
+    if r.status_code != 200:
+        log(f"דף התוכנית חסום ({r.status_code}) - מנסה כתובת קובץ ישירה")
+        return None
     text = r.text
     # כל פריט בדף: כתובת קובץ, האם תוכנית מלאה, תאריך
     pattern = re.compile(
@@ -114,7 +123,7 @@ def upload_to_drive(file_path, token, folder_id):
 
 
 def download(url, dest):
-    with requests.get(url, headers={"User-Agent": "Mozilla/5.0"},
+    with requests.get(url, headers=HEADERS,
                       stream=True, timeout=120) as r:
         r.raise_for_status()
         with open(dest, "wb") as fh:
@@ -181,6 +190,14 @@ def process_program(key, date_obj, token, history):
         return
 
     url = find_archive_url(info["page_id"], date_site)
+    if not url:
+        # גיבוי: כתובת ישירה לפי הדפוס הקבוע של האתר
+        direct = ("https://galei-israel-od.streamgates.net/Galei_Israel_OD/Audio/"
+                  f"{info['prefix']}{date_obj.strftime('%d%m%y')}.mp3")
+        head = requests.head(direct, headers=HEADERS, timeout=30, allow_redirects=True)
+        if head.status_code == 200:
+            url = direct
+            log(f"{hebrew}: נמצא קובץ בכתובת ישירה")
     if not url:
         log(f"{hebrew}: התוכנית המלאה של {date_site} עוד לא עלתה לאתר - ננסה שוב בניסיון הבא")
         return
