@@ -1,0 +1,60 @@
+name: גלי ישראל - הורדה מהאתר
+
+on:
+  schedule:
+    # ניסיונות ראשון-חמישי אחרי התוכניות (שעות ישראל: 10:07, 11:37, 13:07, 15:07, 17:07, 19:07)
+    # כל ניסיון בודק את כל התוכניות: מה שכבר בדרייב מדלג, מה שעוד לא עלה לאתר יחכה לניסיון הבא
+    - cron: '7 8 * * 0-4'
+    - cron: '37 9 * * 0-4'
+    - cron: '7 11 * * 0-4'
+    - cron: '7 13 * * 0-4'
+    - cron: '7 15 * * 0-4'
+    - cron: '7 17 * * 0-4'
+  workflow_dispatch:
+    inputs:
+      program:
+        description: 'איזו תוכנית להוריד מהאתר'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - sharon_gal
+          - shay_goldstein
+          - patehi_zamri
+      date:
+        description: 'תאריך לבדיקה DD-MM-YYYY (ריק = היום)'
+        required: false
+        default: ''
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python packages
+        run: |
+          pip install requests
+
+      - name: Download from site and upload to Drive
+        env:
+          PROGRAM: ${{ github.event.inputs.program || 'all' }}
+          DATE: ${{ github.event.inputs.date || '' }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+        run: |
+          python radio_archive.py
