@@ -178,7 +178,7 @@ def process_program(key, date_obj, token, history):
     date_site = date_obj.strftime("%d.%m.%Y")
     zip_name = f"גלי ישראל - {hebrew} - {date_folder} - רצועות.zip"
 
-    line = f"{date_folder} {key}"
+    line = f"{date_folder} {hebrew}"
     if line in history:
         log(f"{hebrew}: כבר בהיסטוריה ({line}) - מדלג, גם אם נמחק מהדרייב")
         return
