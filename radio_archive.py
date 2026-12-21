@@ -11,7 +11,7 @@ import requests
 # ===== גלי ישראל - הורדה מהאתר (ארכיון) במקום הקלטה חיה =====
 # האתר מעלה כל תוכנית מלאה בלי פרסומות. הסקריפט מוצא את כתובת
 # הקובץ בדף התוכנית (כמו F12), מוריד, חותך לרצועות של 4:15
-# עם חפיפה של שנייה, ומעלה ZIP אחד לדרייב: רדיו/<תוכנית>/<תאריך>
+# עם חפיפה של שנייה, ומעלה ZIP אחד לדרייב: תוכניות/<תאריך> (מבנה שחיים ביקש 21-12-2026)
 
 PROGRAMS = {
     "sharon_gal": {"hebrew": "שרון גל", "page_id": 3, "prefix": "saron"},
@@ -91,7 +91,7 @@ def create_folder(name, parent_id, token):
 
 def get_daily_subfolder(token, program_hebrew, date_folder):
     parent_id = "root"
-    for name in ("רדיו", program_hebrew, date_folder):
+    for name in ("תוכניות", date_folder):
         folder_id = find_folder(name, parent_id, token)
         if not folder_id:
             folder_id = create_folder(name, parent_id, token)
@@ -212,7 +212,7 @@ def process_program(key, date_obj, token, history):
     cut_strips(src, hebrew, date_folder, zip_name)
     upload_to_drive(zip_name, token, folder_id)
     history.add(line)
-    log(f"{hebrew}: גמור - רדיו/{hebrew}/{date_folder}")
+    log(f"{hebrew}: גמור - תוכניות/{date_folder}")
 
 
 def main():

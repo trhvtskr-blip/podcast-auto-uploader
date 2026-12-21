@@ -56,11 +56,11 @@ def create_folder(name, parent_id, token):
     return r.json()["id"]
 
 def get_daily_subfolder(token, program_hebrew):
-    # מבנה שחיים ביקש: בחוץ תיקיית רדיו, בתוכה תיקייה לכל תוכנית,
-    # ובתוכה תיקייה לכל יום עם תאריך: רדיו/פתחי וזמרי/20-12-2026
+    # מבנה שחיים ביקש (21-12-2026): תיקיית תוכניות, בתוכה תיקייה לכל יום,
+    # ובתוכה כל התוכניות של אותו יום: תוכניות/21-12-2026
     today = (datetime.now() + timedelta(hours=2)).strftime("%d-%m-%Y")
     parent_id = "root"
-    for name in ("רדיו", program_hebrew, today):
+    for name in ("תוכניות", today):
         folder_id = find_folder(name, parent_id, token)
         if not folder_id:
             folder_id = create_folder(name, parent_id, token)
