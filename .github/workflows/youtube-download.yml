@@ -1,0 +1,52 @@
+name: יוטיוב - הורדה מקישור
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'קישור מיוטיוב'
+        required: true
+        default: ''
+      mode:
+        description: 'אודיו בלבד או סרטון'
+        required: false
+        default: 'audio'
+        type: choice
+        options:
+          - audio
+          - video
+  push:
+    paths:
+      - 'youtube_request.txt'
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python packages
+        run: |
+          pip install requests yt-dlp
+
+      - name: Download from YouTube and upload to Drive
+        env:
+          URL: ${{ github.event.inputs.url || '' }}
+          MODE: ${{ github.event.inputs.mode || 'audio' }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+        run: |
+          python youtube_download.py
