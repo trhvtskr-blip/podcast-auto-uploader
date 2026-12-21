@@ -410,6 +410,11 @@ def build_html_feed(cards: list[dict]):
     return HTML_FILE, large_files
 
 def main() -> None:
+    # עצור לבקשת חיים (21-12-2026): ריצות מתוזמנות לא מורידות כלום.
+    # הכפתור הידני (workflow_dispatch) עדיין עובד. להחזרה: למחוק את שלוש השורות הבאות.
+    if os.getenv("GITHUB_EVENT_NAME") == "schedule":
+        log("סטטוסים עצורים לבקשת חיים - ריצה מתוזמנת מדלגת")
+        return
     log("הורדת מדיה מ-JewishStatus והטמעה ב-HTML")
     history = load_history()
     log(f"היסטוריה קיימת: {len(history)} סטטוסים כבר הורדו")
