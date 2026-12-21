@@ -149,10 +149,12 @@ def cut_strips(src, label, date_folder, zip_name):
     starts = list(range(0, int(dur), STRIP_STEP))
     for i, s in enumerate(starts, 1):
         out = strips_dir / f"{label} {date_folder} - חלק {i:02d}.mp3"
+        # כיווץ ל-96k: רצועה של 4:15 יוצאת כ-3 מגה במקום כ-10,
+        # מספיק לדיבור ומקל על ההעברה לטלפון הכשר (בקשת חיים 21-12-2026)
         subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
              "-ss", str(s), "-i", str(src), "-t", str(STRIP_LEN),
-             "-c", "copy", str(out)], check=True)
+             "-c:a", "libmp3lame", "-b:a", "96k", str(out)], check=True)
     with zipfile.ZipFile(zip_name, "w", zipfile.ZIP_STORED) as z:
         for f in sorted(strips_dir.iterdir()):
             z.write(f, f.name)
