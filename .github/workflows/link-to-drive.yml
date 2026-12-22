@@ -1,0 +1,37 @@
+name: גיבוי - קובץ מקישור לדרייב
+
+on:
+  workflow_dispatch:
+    inputs:
+      link:
+        description: "קישור לקובץ"
+        required: true
+      filename:
+        description: "שם הקובץ בדרייב"
+        required: false
+      folder:
+        description: "תיקייה בדרייב"
+        required: false
+        default: "העלאות מיוטיוב"
+  push:
+    paths:
+      - "link_request.txt"
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: הורדה מהקישור והעלאה לדרייב
+        env:
+          LINK: ${{ inputs.link }}
+          FILENAME: ${{ inputs.filename }}
+          FOLDER: ${{ inputs.folder }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+        run: python link_to_drive.py
