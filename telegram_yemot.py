@@ -55,7 +55,7 @@ def fetch_posts(username):
                 break
         if text or video_url:
             posts.append({"text": text, "video": video_url})
-    return posts[-MAX_POSTS:]
+    return list(reversed(posts[-MAX_POSTS:]))
 
 
 def clean_text(text):
@@ -100,7 +100,7 @@ def main():
             log(f"{ch['name']}: שגיאה בקריאת הערוץ {e}")
             continue
         fingerprint = hashlib.sha256(
-            json.dumps(posts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+            json.dumps({"v": 2, "posts": posts}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         state = {}
         if STATE_FILE.exists():
             try:
@@ -115,7 +115,22 @@ def main():
             tmp = None
             try:
                 if post["video"]:
-                    tmp = video_audio(post["video"])
+                    aud = video_audio(post["video"])
+                    text = clean_text(post["text"])
+                    if text:
+                        intro = tts_file(f"{ch['name']}. {text}")
+                        fd, out = tempfile.mkstemp(suffix=".mp3", prefix="tg_both_")
+                        os.close(fd)
+                        subprocess.run(
+                            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                             "-i", str(intro), "-i", str(aud),
+                             "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1",
+                             "-ac", "1", "-c:a", "libmp3lame", "-b:a", "64k", out],
+                            check=True, timeout=600)
+                        intro.unlink(); aud.unlink()
+                        tmp = Path(out)
+                    else:
+                        tmp = aud
                 else:
                     text = clean_text(post["text"])
                     if not text:
