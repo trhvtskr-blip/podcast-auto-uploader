@@ -25,6 +25,7 @@ RSS_FEEDS = {
     "Hayda": "https://feeds.megaphone.fm/POLTD6860225458",
     "HaKoteret": "https://www.omnycontent.com/d/playlist/de0f04c1-f777-4661-b029-af6d01426cad/026b5414-4254-4038-9761-af7a00e8707e/30c4e768-7d14-4c98-bb13-af7a00e87095/podcast.rss",
     "Besalon_Shel_Sharon": "https://feed.podbean.com/JqLAa5i2gI3G/feed.xml",
+    "Limin_Shor": "https://anchor.fm/s/11846571c/podcast/rss",
 }
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -41,6 +42,7 @@ YEMOT_EXT = {
     "Hayda": ("2/7", "היידה"),
     "HaKoteret": ("2/8", "הכותרת"),
     "Besalon_Shel_Sharon": ("2/9", "בסלון של שרון"),
+    "Limin_Shor": ("2/0", "לימין שור"),
 }
 
 def clean_name(text):
@@ -161,15 +163,16 @@ def main():
             print(f"[RSS error] {name}: {e}")
             continue
 
-        for idx, entry in enumerate(feed.entries[:2]):
+        for idx, entry in reversed(list(enumerate(feed.entries[:2]))):
             title = entry.get("title", "פרק")
             drive_needed = title not in history
-            # לקו עולה רק הפרק האחרון (הראשון בפיד), ורק אם עוד לא עלה.
+            # לקו עולה כל פרק חדש שיורד, מהישן לחדש, כך שהאחרון נשאר אחרון.
             # היסטוריית הקו נפרדת: פרק שכבר בדרייב אבל לא בקו יורד שוב
             # מהמקור ויעלה רק לקו, בלי כפילות בדרייב
             ext, hebrew_name = YEMOT_EXT.get(name, (None, name))
             yemot_key = f"פודקאסט {hebrew_name} | {title}"
-            yemot_needed = (idx == 0 and ext is not None
+            yemot_needed = (ext is not None
+                            and (drive_needed or idx == 0)
                             and yemot_upload.needs_upload(yemot_history, yemot_key))
             if not drive_needed and not yemot_needed:
                 print(f"[{name}] כבר הורד בעבר, מדלג: {title}")
