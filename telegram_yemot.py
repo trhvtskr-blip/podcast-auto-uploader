@@ -4,6 +4,8 @@
 # בכל ריצה מעלים את 15 הפוסטים האחרונים כקבצים 000-014 מהישן לחדש,
 # כך שהשלוחה תמיד מעודכנת בלי כפילויות. כישלון לא מפיל כלום.
 
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -27,6 +29,7 @@ CHANNELS = [
     {"name": "אלי ציפורי", "username": "Eli_tsipori", "ext": "6/9"},
 ]
 MAX_POSTS = 15
+STATE_FILE = Path("telegram_yemot_state.json")
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
     "Referer": "https://t.me/",
@@ -96,6 +99,17 @@ def main():
         except Exception as e:
             log(f"{ch['name']}: שגיאה בקריאת הערוץ {e}")
             continue
+        fingerprint = hashlib.sha256(
+            json.dumps(posts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        state = {}
+        if STATE_FILE.exists():
+            try:
+                state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                state = {}
+        if state.get(ch["username"]) == fingerprint:
+            log(f"{ch['name']}: אין פוסטים חדשים, מדלג")
+            continue
         log(f"{ch['name']}: {len(posts)} פוסטים אחרונים")
         for i, post in enumerate(posts):
             tmp = None
@@ -114,6 +128,8 @@ def main():
             finally:
                 if tmp and tmp.exists():
                     tmp.unlink()
+        state[ch["username"]] = fingerprint
+        STATE_FILE.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     log("סיום")
 
 
