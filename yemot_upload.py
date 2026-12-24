@@ -52,13 +52,31 @@ def needs_upload(history, key):
     return enabled() and key not in history
 
 
+def _duration_seconds(src):
+    try:
+        p = subprocess.run(
+            ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+             "-of", "csv=p=0", str(src)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        return float(p.stdout.decode().strip() or 0)
+    except Exception:
+        return 0
+
+
 def _compress_64k(src):
-    """דחיסה ל-64k מונו, מספיק לדיבור בטלפון וקטן בהרבה מ-50MB."""
+    """דחיסה למונו מתחת ל-50MB: 64k לפרק רגיל, ופחות לפרק ארוך
+    (למשל היידה של שעתיים) כדי שייכנס במגבלה של ימות."""
+    duration = _duration_seconds(src)
+    bitrate = 64
+    if duration > 0:
+        fits = int(MAX_BYTES * 8 * 0.95 / duration / 1000)
+        bitrate = max(24, min(64, fits))
     fd, out = tempfile.mkstemp(suffix=".mp3", prefix="yemot_")
     os.close(fd)
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-         "-i", str(src), "-ac", "1", "-c:a", "libmp3lame", "-b:a", "64k", out],
+         "-i", str(src), "-ac", "1", "-c:a", "libmp3lame",
+         "-b:a", f"{bitrate}k", out],
         check=True, timeout=900)
     return Path(out)
 
