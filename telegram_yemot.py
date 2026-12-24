@@ -143,6 +143,8 @@ def main():
             finally:
                 if tmp and tmp.exists():
                     tmp.unlink()
+        yemot_upload.announce_update(
+            f"עלו פוסטים חדשים של {ch['name']} בשלוחה {ch['ext'].replace('/', ' ')}")
         state[ch["username"]] = fingerprint
         STATE_FILE.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     log("סיום")

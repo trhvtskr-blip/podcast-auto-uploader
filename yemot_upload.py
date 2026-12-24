@@ -12,6 +12,7 @@
 # מגבלת גודל 50MB, לכן דוחסים ל-64k מונו לפני ההעלאה.
 
 import os
+from datetime import datetime, timedelta, timezone
 import subprocess
 import tempfile
 from pathlib import Path
@@ -133,6 +134,7 @@ def upload_radio(src, extension, history, key, label):
         _upload_one(tmp, extension, "000")
         _record(history, key)
         log(f"{label}: עלה לקו לשלוחה {extension}")
+        announce_update(f"עלתה תוכנית חדשה של {label} בשלוחה {extension.replace(chr(47), chr(32))}")
     except Exception as e:
         log(f"{label}: העלאה לקו נכשלה, הדרייב לא נפגע, ננסה שוב בריצה הבאה - {e}")
     finally:
@@ -158,9 +160,27 @@ def upload_podcast(src, extension, history, key, podcast_name, title):
             _upload_one(title_file, extension, "000")
         _record(history, key)
         log(f"{podcast_name}: הפרק עלה לקו לשלוחה {extension}")
+        announce_update(f"עלה פרק חדש של {podcast_name} בשלוחה {extension.replace(chr(47), chr(32))}. {title}")
     except Exception as e:
         log(f"{podcast_name}: העלאה לקו נכשלה, הדרייב לא נפגע, ננסה שוב בריצה הבאה - {e}")
     finally:
         for p in (tmp, title_file):
             if p and Path(p).exists():
                 Path(p).unlink()
+
+def announce_update(text):
+    """תקליט עדכון לשלוחה 7: מתחיל בשעה, כדי שחיים ידע אם כבר שמע.
+    מחליף את העדכון הקודם. כישלון לא מפיל כלום."""
+    try:
+        from gtts import gTTS
+        now = datetime.now(timezone.utc) + timedelta(hours=2)
+        spoken = f"עדכון מהשעה {now.hour} ו-{now.minute:02d} דקות. {text}"
+        fd, out = tempfile.mkstemp(suffix=".mp3", prefix="yemot_update_")
+        os.close(fd)
+        gTTS(text=spoken, lang="iw").save(out)
+        _upload_one(Path(out), "7", "000")
+        Path(out).unlink()
+        log(f"עדכון עלה לשלוחה 7: {text}")
+    except Exception as e:
+        log(f"עדכון לשלוחה 7 נכשל: {e}")
+
