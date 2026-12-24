@@ -56,9 +56,10 @@ jobs:
         env:
           PROGRAM: ${{ github.event.inputs.program || 'all' }}
           DATE: ${{ github.event.inputs.date || '' }}
+          YEMOT_PASSWORD: ${{ secrets.YEMOT_PASSWORD }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
         run: |
           python radio_archive.py
 
@@ -66,7 +67,7 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git add archive_history.txt
+          git add archive_history.txt yemot_history.txt
           if git diff --cached --quiet; then
             echo "אין שינוי בהיסטוריה"
           else
