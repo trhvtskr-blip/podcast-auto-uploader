@@ -8,15 +8,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import requests
 
+import yemot_upload
+
 # ===== גלי ישראל - הורדה מהאתר (ארכיון) במקום הקלטה חיה =====
 # האתר מעלה כל תוכנית מלאה בלי פרסומות. הסקריפט מוצא את כתובת
 # הקובץ בדף התוכנית (כמו F12), מוריד, חותך לרצועות של 4:15
 # עם חפיפה של שנייה, ומעלה ZIP אחד לדרייב: תוכניות/<תאריך> (מבנה שחיים ביקש 21-12-2026)
 
 PROGRAMS = {
-    "sharon_gal": {"hebrew": "שרון גל", "page_id": 3, "prefix": "saron"},
-    "shay_goldstein": {"hebrew": "שי גולדשטיין", "page_id": 3193, "prefix": "sai"},
-    "patehi_zamri": {"hebrew": "פתחי וזמרי", "page_id": 1, "prefix": "fat"},
+    "sharon_gal": {"hebrew": "שרון גל", "page_id": 3, "prefix": "saron", "yemot_ext": "1/1"},
+    "shay_goldstein": {"hebrew": "שי גולדשטיין", "page_id": 3193, "prefix": "sai", "yemot_ext": "1/2"},
+    "patehi_zamri": {"hebrew": "פתחי וזמרי", "page_id": 1, "prefix": "fat", "yemot_ext": "1/3"},
 }
 
 HEADERS = {
@@ -173,7 +175,7 @@ def save_history(history):
     HISTORY_FILE.write_text("\n".join(sorted(history)) + "\n", encoding="utf-8")
 
 
-def process_program(key, date_obj, token, history):
+def process_program(key, date_obj, token, history, yemot_history):
     info = PROGRAMS[key]
     hebrew = info["hebrew"]
     date_folder = date_obj.strftime("%d-%m-%Y")
@@ -181,15 +183,22 @@ def process_program(key, date_obj, token, history):
     zip_name = f"גלי ישראל - {hebrew} - {date_folder} - רצועות.zip"
 
     line = f"{date_folder} {hebrew}"
-    if line in history:
+    # היסטוריית הקו נפרדת: אם הדרייב כבר קיבל אבל הקו לא, מורידים שוב
+    # מהאתר ומעלים רק לקו, בלי כפילות בדרייב
+    yemot_key = f"רדיו {hebrew} {date_folder}"
+    yemot_needed = yemot_upload.needs_upload(yemot_history, yemot_key)
+    drive_done = line in history
+    if drive_done and not yemot_needed:
         log(f"{hebrew}: כבר בהיסטוריה ({line}) - מדלג, גם אם נמחק מהדרייב")
         return
 
     folder_id = get_daily_subfolder(token, hebrew, date_folder)
-    if file_exists_in_folder(zip_name, folder_id, token):
-        log(f"{hebrew}: כבר יש ZIP בדרייב להיום - מדלג ורושם בהיסטוריה")
+    if not drive_done and file_exists_in_folder(zip_name, folder_id, token):
+        log(f"{hebrew}: כבר יש ZIP בדרייב להיום - רושם בהיסטוריה")
         history.add(line)
-        return
+        drive_done = True
+        if not yemot_needed:
+            return
 
     url = find_archive_url(info["page_id"], date_site)
     if not url:
@@ -209,10 +218,13 @@ def process_program(key, date_obj, token, history):
     download(url, src)
     log(f"{hebrew}: ירד {src.stat().st_size / 1e6:.0f} מגה")
 
-    cut_strips(src, hebrew, date_folder, zip_name)
-    upload_to_drive(zip_name, token, folder_id)
-    history.add(line)
-    log(f"{hebrew}: גמור - תוכניות/{date_folder}")
+    if not drive_done:
+        cut_strips(src, hebrew, date_folder, zip_name)
+        upload_to_drive(zip_name, token, folder_id)
+        history.add(line)
+        log(f"{hebrew}: גמור - תוכניות/{date_folder}")
+    # לקו אחרי הדרייב, מבודד: כישלון בקו לא מפיל כלום
+    yemot_upload.upload_radio(src, info["yemot_ext"], yemot_history, yemot_key, hebrew)
 
 
 def main():
@@ -230,13 +242,14 @@ def main():
 
     keys = list(PROGRAMS) if program == "all" else [program]
     history = load_history()
+    yemot_history = yemot_upload.load_history()
     token = get_access_token()
     for key in keys:
         if key not in PROGRAMS:
             log(f"תוכנית לא מוכרת: {key}")
             continue
         try:
-            process_program(key, date_obj, token, history)
+            process_program(key, date_obj, token, history, yemot_history)
         except Exception as e:
             log(f"{PROGRAMS[key]['hebrew']}: שגיאה - {e}")
     save_history(history)

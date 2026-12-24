@@ -8,6 +8,8 @@ import requests
 import feedparser
 from datetime import datetime
 
+import yemot_upload
+
 HISTORY = "downloaded.json"
 CHUNK = 255
 OVERLAP = 1
@@ -26,6 +28,20 @@ RSS_FEEDS = {
 }
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
+
+# שלוחה בקו לכל פודקאסט: רק הפרק האחרון בכל שלוחה, מחליף קודם,
+# עם תקליט כותרת הפרק לפניו
+YEMOT_EXT = {
+    "Nadav_Perry": ("2/1", "נדב פרי"),
+    "Tzemed_Reim": ("2/2", "צמד רעים"),
+    "HaLiberal": ("2/3", "הליברל"),
+    "Al_HaMashmaut": ("2/4", "על המשמעות"),
+    "Gadi_Taub": ("2/5", "גדי טאוב"),
+    "Ori_Melamed": ("2/6", "אורי מלמד"),
+    "Hayda": ("2/7", "היידה"),
+    "HaKoteret": ("2/8", "הכותרת"),
+    "Besalon_Shel_Sharon": ("2/9", "בסלון של שרון"),
+}
 
 def clean_name(text):
     # משאיר רק עברית, אנגלית, מספרים, רווח ומקף. כל השאר הופך ל _
@@ -132,6 +148,7 @@ def main():
     # תיקייה בשם Podcasts בתוך תיקיית היום, כדי שיהיה כמו שביקשת: יום / פודקאסטים
     # אם כבר יש תיקיית Podcasts בתוך היום, נשתמש בה
     history = load_history()
+    yemot_history = yemot_upload.load_history()
     total_new = 0
 
     for name, url in RSS_FEEDS.items():
@@ -144,9 +161,17 @@ def main():
             print(f"[RSS error] {name}: {e}")
             continue
 
-        for entry in feed.entries[:2]:
+        for idx, entry in enumerate(feed.entries[:2]):
             title = entry.get("title", "פרק")
-            if title in history:
+            drive_needed = title not in history
+            # לקו עולה רק הפרק האחרון (הראשון בפיד), ורק אם עוד לא עלה.
+            # היסטוריית הקו נפרדת: פרק שכבר בדרייב אבל לא בקו יורד שוב
+            # מהמקור ויעלה רק לקו, בלי כפילות בדרייב
+            ext, hebrew_name = YEMOT_EXT.get(name, (None, name))
+            yemot_key = f"פודקאסט {hebrew_name} | {title}"
+            yemot_needed = (idx == 0 and ext is not None
+                            and yemot_upload.needs_upload(yemot_history, yemot_key))
+            if not drive_needed and not yemot_needed:
                 print(f"[{name}] כבר הורד בעבר, מדלג: {title}")
                 continue
             audio_url = ""
@@ -177,23 +202,28 @@ def main():
                         if chunk:
                             f.write(chunk)
 
-                parts = split_audio_ascii(tmp_input, tmp_parts_dir, safe)
-                if not parts:
-                    print(f"[RSS error] {name}: לא הצליח לחתוך")
-                    continue
+                if drive_needed:
+                    parts = split_audio_ascii(tmp_input, tmp_parts_dir, safe)
+                    if not parts:
+                        print(f"[RSS error] {name}: לא הצליח לחתוך")
+                        continue
 
-                # יצירת זיפ אחד לפרק
-                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-                    for i, p in enumerate(parts, start=1):
-                        arcname = f"{safe}_חלק{i:03d}.mp3"
-                        z.write(p, arcname=arcname)
-                print(f"מעלה לדרייב: {zip_path}")
-                upload_file(token, zip_path, zip_path, podcasts_folder)
-                print(f"עלה בהצלחה: {zip_path}")
-                # רק אחרי שהעלאה הצליחה - שומרים היסטוריה
-                history.add(title)
-                save_history(history)
-                total_new += 1
+                    # יצירת זיפ אחד לפרק
+                    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+                        for i, p in enumerate(parts, start=1):
+                            arcname = f"{safe}_חלק{i:03d}.mp3"
+                            z.write(p, arcname=arcname)
+                    print(f"מעלה לדרייב: {zip_path}")
+                    upload_file(token, zip_path, zip_path, podcasts_folder)
+                    print(f"עלה בהצלחה: {zip_path}")
+                    # רק אחרי שהעלאה הצליחה - שומרים היסטוריה
+                    history.add(title)
+                    save_history(history)
+                    total_new += 1
+                # לקו אחרי הדרייב, מבודד: כישלון בקו לא מפיל כלום
+                if yemot_needed:
+                    yemot_upload.upload_podcast(
+                        tmp_input, ext, yemot_history, yemot_key, hebrew_name, title)
             except Exception as e:
                 print(f"[RSS error] {name}: {e}")
                 continue
