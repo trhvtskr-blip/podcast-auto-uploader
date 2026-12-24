@@ -178,7 +178,7 @@ def announce_update(text):
         fd, out = tempfile.mkstemp(suffix=".mp3", prefix="yemot_update_")
         os.close(fd)
         gTTS(text=spoken, lang="iw").save(out)
-        _upload_one(Path(out), "7", "000")
+        _upload_one(Path(out), "7", now.strftime("%Y%m%d%H%M%S"))
         Path(out).unlink()
         log(f"עדכון עלה לשלוחה 7: {text}")
     except Exception as e:
