@@ -17,6 +17,14 @@ import yemot_upload
 
 CHANNELS = [
     {"name": "עמית סגל", "username": "amitsegal", "ext": "6/1"},
+    {"name": "ינון מגל", "username": "yinonews", "ext": "6/2"},
+    {"name": "יותם זמרי", "username": "Yotamzimritelegram", "ext": "6/3"},
+    {"name": "חדשות הפרגוד", "username": "Moshepargod", "ext": "6/4"},
+    {"name": "תמיר מורג", "username": "tamirmorag14", "ext": "6/5"},
+    {"name": "שלמה פילבר", "username": "filbers", "ext": "6/6"},
+    {"name": "הימין הלא מתנצל של הצל", "username": "TheBigBadShadow", "ext": "6/7"},
+    {"name": "אריאל כהנא", "username": "Ariel_Kahana", "ext": "6/8"},
+    {"name": "אלי ציפורי", "username": "Eli_tsipori", "ext": "6/9"},
 ]
 MAX_POSTS = 15
 HEADERS = {
