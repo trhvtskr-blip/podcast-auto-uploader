@@ -239,9 +239,8 @@ def main():
                 "names": entry["names"][-MAX_SEEN:],
             }
             save_state(state)
-        if uploaded:
-            yemot_upload.announce_update(
-                f"עלו פוסטים חדשים של {ch['name']} בשלוחה {ch['ext'].replace('/', ' ')}")
+        # אין עדכון בשלוחה 7 על טלגרם (בקשת חיים 28-12-2026):
+        # מרוב עדכוני טלגרם שאר העדכונים נאבדו שם.
     log("סיום")
 
 
