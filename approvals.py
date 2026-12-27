@@ -1,13 +1,14 @@
-# ===== אישורים כלליים מהקו (שלוחה 4/5 שמיעה, 4/6 אישור, 4/7 ביטול) =====
+# ===== אישורים כלליים מהקו, כל בקשה בנפרד (4/5 שמיעה, 4/6 אישור, 4/7 ביטול) =====
 # כל בקשת אישור של מויישה נרשמת ב-approvals_pending.json, למשל:
 #   [{"type": "youtube", "description": "להוריד סרטון: ...", "url": "...", "title": "..."},
 #    {"type": "workflow", "description": "להריץ בדיקת רדיו", "workflow": "radio-archive.yml"},
 #    {"type": "delete", "description": "למחוק קובץ ישן", "path": "old.txt"},
 #    {"type": "custom", "description": "כל דבר אחר שמויישה יבצע בעצמו"}]
 # גם youtube_pending.txt הישן נקרא כבקשות יוטיוב.
-# מצבים: announce = הקלטת רשימת הממתינים לשלוחה 4/5 (רק אם השתנתה)
-#        approve  = ביצוע כל הממתינים (חיים לחץ 4 ואז 6)
-#        reject   = ביטול כל הממתינים (חיים לחץ 4 ואז 7)
+# מצבים: announce = הקלטת הבקשה הראשונה בלבד לשלוחה 4/5 (רק אם השתנתה)
+#        approve  = אישור וביצוע הבקשה הראשונה בלבד (חיים לחץ 4 ואז 6)
+#        reject   = ביטול הבקשה הראשונה בלבד (חיים לחץ 4 ואז 7)
+# אחרי כל החלטה הבקשה הבאה מוקלטת מיד לשלוחה 4/5. אין אישור הכול ביחד.
 # מה שגיטהב לא יכול לבצע (custom, יוטיוב חסום) נרשם ב-approvals_approved.json
 # ומויישה מבצע בבדיקה שלו. שלוחה 7 נשארת עדכונים בלבד.
 
@@ -79,12 +80,13 @@ def announce(items, force=False):
     if not items:
         tts_upload("אין אישורים ממתינים.")
     else:
-        lines = [f"יש {len(items)} בקשות שמחכות לאישור שלך."]
-        for i, item in enumerate(items, 1):
-            lines.append(f"בקשה {i}: {item.get('description', 'בקשה')}.")
-        lines.append("לאישור הכול, חזרו לתפריט והקישו ארבע ואז שש. "
-                     "לביטול הכול, הקישו ארבע ואז שבע.")
-        tts_upload(" ".join(lines))
+        item = items[0]
+        text = (f"בקשה אחת מתוך {len(items)}: "
+                f"{item.get('description', 'בקשה')}. "
+                "לאישור הבקשה הזאת בלבד, חזרו לתפריט והקישו ארבע ואז שש. "
+                "לביטול הבקשה הזאת בלבד, הקישו ארבע ואז שבע. "
+                "אחרי ההחלטה, חזרו לכאן לשמוע את הבקשה הבאה.")
+        tts_upload(text)
     ANNOUNCE_HASH_FILE.write_text(digest, encoding="utf-8")
     log(f"הוקלטו {len(items)} ממתינים לשלוחה {EXT}")
 
@@ -130,40 +132,45 @@ def main():
         announce(items)
         return
     if mode == "reject":
-        write_pending([])
-        announce([], force=True)
-        if items:
-            yemot_upload.announce_update(
-                f"בוטלו {len(items)} בקשות אישור מהקו.")
-        log("בוטל הכול")
+        if not items:
+            log("אין ממתינים לביטול")
+            return
+        item, rest = items[0], items[1:]
+        write_pending(rest)
+        announce(rest, force=True)
+        yemot_upload.announce_update(
+            f"בוטלה מהקו בקשה אחת: {item.get('description', 'בקשה')}."
+            + (f" נשארו {len(rest)} בקשות." if rest else " לא נשארו בקשות."))
+        log(f"בוטלה בקשה אחת, נשארו {len(rest)}")
         return
-    # approve
+    # approve: רק הבקשה הראשונה, לא הכול ביחד
     if not items:
         log("אין ממתינים לאישור")
         return
-    for_moyshe, done = [], 0
-    for item in items:
-        try:
-            if execute(item):
-                done += 1
-                log(f"בוצע: {item.get('description')}")
-            else:
-                for_moyshe.append(item)
-                log(f"עובר למויישה: {item.get('description')}")
-        except Exception as e:
-            log(f"נכשל ({item.get('description')}): {e}")
-            for_moyshe.append(item)
-    write_pending([])
-    if for_moyshe:
-        APPROVED_FILE.write_text(json.dumps(
-            {"approved_at": datetime.now(IL).strftime("%Y-%m-%d %H:%M:%S"),
-             "items": for_moyshe}, ensure_ascii=False, indent=1),
-            encoding="utf-8")
-    announce([], force=True)
+    item, rest = items[0], items[1:]
+    done = False
+    try:
+        done = execute(item)
+        log(f"{'בוצע' if done else 'עובר למויישה'}: {item.get('description')}")
+    except Exception as e:
+        log(f"נכשל ({item.get('description')}): {e}")
+    write_pending(rest)
+    if not done:
+        approved = {"items": []}
+        if APPROVED_FILE.exists():
+            try:
+                approved = json.loads(APPROVED_FILE.read_text(encoding="utf-8") or "{}")
+            except Exception:
+                approved = {"items": []}
+        approved.setdefault("items", []).append(item)
+        approved["approved_at"] = datetime.now(IL).strftime("%Y-%m-%d %H:%M:%S")
+        APPROVED_FILE.write_text(json.dumps(approved, ensure_ascii=False, indent=1),
+                                 encoding="utf-8")
+    announce(rest, force=True)
     yemot_upload.announce_update(
-        f"אישרת מהקו {len(items)} בקשות. {done} בוצעו מיד"
-        + (f", {len(for_moyshe)} מויישה יבצע בהמשך." if for_moyshe else "."))
-
+        f"אישרת מהקו בקשה אחת: {item.get('description', 'בקשה')}. "
+        + ("בוצעה מיד." if done else "מויישה יבצע בהמשך.")
+        + (f" נשארו {len(rest)} בקשות." if rest else " לא נשארו בקשות."))
 
 if __name__ == "__main__":
     main()
