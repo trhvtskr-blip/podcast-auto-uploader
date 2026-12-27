@@ -1,0 +1,52 @@
+name: אישורים מהקו
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "announce / approve / reject"
+        required: true
+        default: "announce"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: approvals
+  cancel-in-progress: false
+
+jobs:
+  approvals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install Python packages
+        run: |
+          pip install requests yt-dlp gTTS
+      - name: Run approvals
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          YEMOT_PASSWORD: ${{ secrets.YEMOT_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python approvals.py "${{ inputs.mode }}"
+      - name: Commit approval files
+        run: |
+          git config user.name "yemot-trigger"
+          git config user.email "yemot-trigger@users.noreply.github.com"
+          git add approvals_pending.json approvals_approved.json approvals_announce_hash.txt youtube_pending.txt yemot_history.txt || true
+          git diff --cached --quiet || git commit -m "אישורים מהקו: ${{ inputs.mode }}"
+          git push || true
