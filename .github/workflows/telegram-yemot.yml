@@ -23,7 +23,7 @@ jobs:
           python-version: '3.11'
       - name: התקנת כלים
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
           pip install requests beautifulsoup4 gTTS
       - name: העלאת פוסטים לקו
         env:
