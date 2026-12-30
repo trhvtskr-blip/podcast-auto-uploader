@@ -52,7 +52,7 @@ jobs:
 
       - name: Install ffmpeg and requests
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
           pip install requests
 
       - name: Download, compress, strip, embed, upload to Drive
