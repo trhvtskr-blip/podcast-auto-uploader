@@ -71,6 +71,10 @@ jobs:
             echo "אין שינוי בהיסטוריה"
           else
             git commit -m "Archive history update"
-            git pull --rebase || true
-            git push
+            for i in 1 2 3 4 5; do
+              git push && break
+              echo "השמירה התנגשה עם שמירה אחרת, מנסה שוב ($i)"
+              git pull --rebase origin main || { git rebase --abort; sleep 5; }
+              sleep 3
+            done
           fi
