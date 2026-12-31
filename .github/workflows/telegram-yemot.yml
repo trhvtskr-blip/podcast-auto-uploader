@@ -35,4 +35,9 @@ jobs:
           git config user.email "actions@github.com"
           git add telegram_yemot_state.json 2>/dev/null || true
           git diff --cached --quiet || git commit -m "מצב טלגרם לקו"
-          git push || true
+          for i in 1 2 3 4 5; do
+            git push && break
+            echo "השמירה התנגשה עם שמירה אחרת, מנסה שוב ($i)"
+            git pull --rebase origin main || { git rebase --abort; sleep 5; }
+            sleep 3
+          done
